@@ -89,8 +89,8 @@ Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 1. **Ingest:** copy source videos/photos into `source/`. This is the import action, not a pipeline step: its result is the sources' fingerprint.
 2. **Frames:** extract frames with AVFoundation at a configurable rate or target count, converting HLG/Dolby Vision to SDR.
 3. **Blur filter:** variance of the Laplacian per frame, drop the low percentile, manual override in a frame grid.
-4. **SfM:** COLMAP `feature_extractor`, then matching, then `mapper`. Evaluate `global_mapper` (available in COLMAP 4.x) for speed. Matching is the bottleneck on CPU: on the 248-frame iPhone spike, extraction took ~30 s while exhaustive brute-force matching (~30.6k pairs, including geometric verification) took 61 min on 14 cores. Defaults: `sequential_matcher` for video frames, `vocab_tree_matcher` for unordered photos, exhaustive matching only through the GPU matcher (see SfM below).
-5. **Undistort:** `image_undistorter` with `--output_type COLMAP`, then move `sparse/*.bin` into `sparse/0`. Cameras are estimated as `OPENCV` and the trainer always gets `PINHOLE` input. This matters most for the Neo 2 (119.8° FOV).
+4. **SfM:** COLMAP `feature_extractor`, then matching, then `global_mapper` (COLMAP 4.x). On the second iPhone capture (227 frames, same GPU matches) it registered 225 images in one model in 42 s, while the incremental `mapper` split them into three models (198 + 23 + 3) in 47 s; both found the same focal length (1599 px). Matching is the bottleneck on CPU: on the 248-frame iPhone spike, extraction took ~30 s while exhaustive brute-force matching (~30.6k pairs, including geometric verification) took 61 min on 14 cores. Defaults: `sequential_matcher` for video frames, `vocab_tree_matcher` for unordered photos, exhaustive matching only through the GPU matcher (see SfM below).
+5. **Undistort:** `image_undistorter` with `--output_type COLMAP`, then move `sparse/*.bin` into `sparse/0`. Cameras are estimated as `SIMPLE_RADIAL` for the iPhone, whose lens distortion is already corrected in camera (`OPENCV` overfits: fx and fy diverged by 5% on the first capture); the model for the Neo 2 is decided on its own capture. The trainer always gets `PINHOLE` input. This matters most for the Neo 2 (119.8° FOV).
 6. **Train:** chosen trainer on `dataset/`, one folder per run.
 
 ## Open decisions (settled in M0)
@@ -127,7 +127,7 @@ Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 - *Porting COLMAP's CUDA code to Metal: rejected.* Even with COLMAP frozen, it means rewriting the SiftGPU kernels and host code for feature extraction, which already takes ~30 s on CPU. Matching alone is the bottleneck, and the GPU matcher above solves it with far less code.
 - *Learned features* (ALIKED or SuperPoint + LightGlue on MPS) are a fallback if SIFT fails on low-texture scenes such as white walls. Not in v1 unless needed: they add PyTorch as a dependency.
 
-**Reference datasets.** Own captures (iPhone + Neo 2) or the public Tanks and Temples "truck" scene preprocessed by the 3DGS authors. Pending.
+**Reference datasets.** Tanks and Temples "truck" (preprocessed by the 3DGS authors; used for the trainer comparison) and the second iPhone capture (`video/IMG_2006.MOV`, 75.7 s, 4K60 SDR, filmed walking around a room): `global_mapper` registered 225 of 227 frames, focal 1599 px (≈1570 expected for the iPhone 13 main camera at 1080×1920), k1 0.03, reprojection error 0.91 px; trainer input in `spike/data/iphone_2006/dataset/`. A Neo 2 capture is still pending. `video/IMG_2007.MOV` (7 s, HLG BT.2020 10-bit, Dolby Vision profile 8) is the HDR test clip for M1.
 
 ## Milestones
 
@@ -136,7 +136,7 @@ Estimates assume full-time work.
 ### M0: setup and spike (~1 week)
 
 - Toolchain ready (done).
-- Two reference datasets. The first iPhone capture (`IMG_1992.MOV`, a room filmed mostly by rotating in place) does not constrain the focal length: COLMAP converged to implausible intrinsics with both `OPENCV` (fx ≠ fy by 5%) and `SIMPLE_RADIAL` (f ≈ 3160 px, about twice the expected value). Re-capture with more translation, or fix the intrinsics from a calibration.
+- Two reference datasets. The first iPhone capture (`IMG_1992.MOV`, a room filmed mostly by rotating in place) does not constrain the focal length: COLMAP converged to implausible intrinsics with both `OPENCV` (fx ≠ fy by 5%) and `SIMPLE_RADIAL` (f ≈ 3160 px, about twice the expected value). Re-captured walking around the room (`IMG_2006.MOV`): intrinsics now plausible, see Reference datasets. Done for the iPhone; Neo 2 pending.
 - Train msplat and Brush on the same undistorted input (done on truck, see Trainer under decisions).
 - SuperSplat in `WKWebView`: done, see "Viewer and editor" under decisions.
 
@@ -146,8 +146,8 @@ Estimates assume full-time work.
 
 - Manifest and pipeline state machine (done, `StudioCore/`).
 - Import of videos and photos (copy and hashing done; file picker in the app pending).
-- Frame extraction with configurable rate or count, HDR to SDR.
-- Blur scoring and frame grid to review/override discards.
+- Frame extraction with configurable rate or count, HDR to SDR (done, `FramesStep`: uniform candidates through a video composition; IMG_2006 gives 500 candidates in 11 s). HLG (iPhone HDR, also Dolby Vision 8.4) is read as the HLG signal and converted by `HLGToSDR`, a static display-light conversion after BT.2100/BT.2408-9: OOTF at 1000 cd/m², OOTF adjustment 1/1.15, reference white at 90% SDR, exponential highlight shoulder, BT.1886. AVFoundation's own conversion (reference white at ~60% SDR, identical with the Dolby Vision RPU stripped) cost SIFT 26% of its keypoints on IMG_2007. IMG_2007: 424 4K candidates in 29 s; mean error against the numpy reference 1.3/255 (`spike/scripts/check_hlg_tonemap.py`). PQ is left to AVFoundation.
+- Blur scoring (done, `BlurStep`: Laplacian variance, sharpest candidate per group, manual overrides; 500 frames in 1.7 s) and frame grid to review/override discards (pending, app).
 
 **Verify:**
 

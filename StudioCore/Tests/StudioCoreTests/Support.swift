@@ -61,17 +61,20 @@ func read(_ url: URL) throws -> String {
     try String(contentsOf: url, encoding: .utf8)
 }
 
-/// A temporary folder holding a capture file and an empty project directory.
+/// A temporary folder holding a capture file, an empty `sources/` directory for running steps
+/// directly, and the path of a project directory (not created).
 struct Sandbox: ~Copyable {
     let folder: URL
     let capture: URL
+    let sources: URL
     let projectRoot: URL
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "studiocore-\(UUID().uuidString)")
         capture = folder.appending(path: "capture.mov")
+        sources = folder.appending(path: "sources")
         projectRoot = folder.appending(path: "Scene")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
         try write("frames of a capture", to: capture)
     }
 
