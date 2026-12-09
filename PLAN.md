@@ -1,0 +1,207 @@
+# Splat Studio: development plan
+
+Native macOS app for creating, viewing and editing 3D Gaussian splats from iPhone and drone (DJI Neo 2) captures. Personal tool: single user, runs locally on an Apple Silicon Mac (M4 Pro, 48 GB).
+
+## Scope
+
+**v1:**
+
+- Guided pipeline: import video/photos, frame extraction, blur filtering, SfM with COLMAP, undistortion, training with live progress.
+- Live preview of training and of the SfM result (sparse cloud, cameras) in a native Metal view.
+- Viewer and editor: SuperSplat embedded in a `WKWebView` (selection, deletion, crop, transforms, undo/redo), with results saved back into the project.
+
+**Out of scope for v1:** sharing, cloud/multi-user, mesh extraction, semantic selection (SAM), iOS capture app, distribution to other Macs. Compressed formats (`.spz`, SOG) and the HTML viewer come with SuperSplat's own export and need no studio-specific work.
+
+## Environment
+
+Verified on 2026-12-09:
+
+| Component | Version | Notes |
+|---|---|---|
+| macOS | 27.0.1 | |
+| Xcode | 27.2 (`/Applications/Xcode.app`) | Metal Toolchain 27B47 installed separately |
+| Swift | 6.4.2 | |
+| COLMAP | 4.2.1_5 (Homebrew, pinned with `brew pin colmap`) | Frozen at this version. CPU only (GPU code is CUDA-only, no Metal backend). The faiss-based CPU matcher aborts with faiss 1.16.1; use `--SiftMatching.cpu_brute_force_matcher 1` |
+| Rust | 1.99.1 (Homebrew) | builds Brush `main` (`cargo build --release --locked -p brush-cli`, 3 min) |
+| Node | 26.5.0 (Homebrew) | builds SuperSplat (requires ≥ 20.19) |
+| SuperSplat | v3.10.2 (MIT) | built from the release tag with `npm ci --ignore-scripts && npm run build` |
+
+`xcode-select` points to `/Applications/Xcode.app/Contents/Developer` (set on 2026-12-09).
+
+### Development workflow
+
+- Code is written in VS Code with the official Swift extension (SourceKit-LSP, LLDB).
+- `StudioCore` is a SwiftPM package: `swift build` / `swift test` from the terminal, no Xcode needed.
+- The app target lives in an Xcode project created once. It uses synchronized folders, so files added from VS Code are picked up without editing the `.pbxproj`. Build and run with `xcodebuild`.
+- Xcode is opened only for the Metal debugger (GPU frame capture) and Instruments. Captures can also be saved from code with `MTLCaptureManager` and opened later.
+
+### Signing and sandbox
+
+- Local builds use the automatic ad-hoc signature. No paid developer account, no notarization.
+- Ad-hoc signatures change on every build, so macOS may re-ask for access to protected folders (Desktop, Documents, Downloads). If that becomes annoying, sign with the free Personal Team certificate. Files picked through the open panel are not affected.
+- App Sandbox is off, so the app can launch COLMAP from the Homebrew path.
+- Deployment target: macOS 27. No backward compatibility needed for a personal tool.
+
+## Architecture
+
+Four components:
+
+- **StudioCore** (SwiftPM package, no UI): project model and pipeline state machine, COLMAP process runner and output parsers, COLMAP model reader, PLY reader/writer, frame extraction (AVFoundation, HDR to SDR), blur scoring (MPS/Accelerate).
+- **Preview** (Metal, MetalSplatter as-is): live training preview, sparse point cloud, camera frusta. Read-only, so no fork is needed.
+- **Editor** (SuperSplat in a `WKWebView`): viewing and editing of trained splats. See "Viewer and editor" under decisions.
+- **App** (SwiftUI): project list, pipeline view with per-step status and logs, preview, editor host.
+
+External dependencies:
+
+- **COLMAP**, run as a subprocess, for SfM and undistortion.
+- **Trainer**: Brush `main` pinned at commit d43bd1e (decided in M0), built from source.
+- **SuperSplat** v3.10.2 (MIT), built from the tag and bundled in the app.
+- **MetalSplatter** (MIT) for the preview, pinned to a commit. The latest tag (1.0.1, Feb 2026) rejects PLY files with SH degree below 3; the fix was merged in Sep 2026.
+
+### Project layout on disk
+
+Each scene is a folder:
+
+```
+MyScene/
+  project.json     # sources, steps, parameters, status, input fingerprints
+  source/          # imported videos/photos (copies; APFS clones on the same volume)
+  frames/          # extracted frames
+  blur/            # blur scores and the selected frames
+  colmap/          # database.db, sparse/0
+  dataset/         # undistorted images + sparse/0 (PINHOLE), trainer input
+  runs/<id>/       # config, log, checkpoints, final .ply, metrics
+  edits/<id>.ply
+```
+
+### Pipeline state
+
+Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
+
+- Each step reads the previous step's output, writes into a temporary directory and, on success, swaps it with its output directory in one atomic rename (`renamex_np` with `RENAME_SWAP`). On failure or cancellation the step is `failed`, the partial output is deleted and the previous output stays.
+- A step's fingerprint is the SHA-256 of its id, implementation version, parameters and the upstream fingerprint. Same fingerprint, status `done` and output directory present: the step is skipped.
+- Starting a step removes the records of every step after it. Fingerprints alone would miss a rerun with unchanged inputs but a different output (COLMAP's RANSAC is not deterministic).
+- The chain starts from the sources' fingerprint. Each source is hashed (SHA-256) at import; later runs compare size and modification time and hash again only if one of them changed, so a copy that only touches the date invalidates nothing.
+- A step found in `running` state when a project is opened (crash, force quit) is marked `failed` and rerun from scratch; leftover temporary directories are deleted.
+
+### Pipeline steps
+
+1. **Ingest:** copy source videos/photos into `source/`. This is the import action, not a pipeline step: its result is the sources' fingerprint.
+2. **Frames:** extract frames with AVFoundation at a configurable rate or target count, converting HLG/Dolby Vision to SDR.
+3. **Blur filter:** variance of the Laplacian per frame, drop the low percentile, manual override in a frame grid.
+4. **SfM:** COLMAP `feature_extractor`, then matching, then `mapper`. Evaluate `global_mapper` (available in COLMAP 4.x) for speed. Matching is the bottleneck on CPU: on the 248-frame iPhone spike, extraction took ~30 s while exhaustive brute-force matching (~30.6k pairs, including geometric verification) took 61 min on 14 cores. Defaults: `sequential_matcher` for video frames, `vocab_tree_matcher` for unordered photos, exhaustive matching only through the GPU matcher (see SfM below).
+5. **Undistort:** `image_undistorter` with `--output_type COLMAP`, then move `sparse/*.bin` into `sparse/0`. Cameras are estimated as `OPENCV` and the trainer always gets `PINHOLE` input. This matters most for the Neo 2 (119.8° FOV).
+6. **Train:** chosen trainer on `dataset/`, one folder per run.
+
+## Open decisions (settled in M0)
+
+**Trainer.**
+
+- *msplat*: Metal-only training with a Swift package and C API bridge. In-process, so live preview and cancellation are straightforward. Young project, single author.
+- *Brush*: more widely used, runs as a subprocess. CLI output must be parsed, preview only through exported `.ply` snapshots, self-described as not production ready.
+- Preference: msplat, if it passes the quality bar. Brush is the fallback.
+- Acceptance criterion: PSNR on held-out views (every 8th image) at most ~0.5 dB below Brush on the same input. Then compare training time and peak memory.
+- *M0 result (2026-12-09)*, Tanks and Temples "truck" from the 3DGS authors (251 images at 979×546, the resolution of the paper), 30k steps, defaults, test views every 8th image by filename (the same split in both trainers, checked in their source), every render scored by `spike/scripts/eval_renders.py`:
+
+  | Trainer | PSNR | SSIM | Gaussians | Time (AC power) | Peak memory |
+  |---|---|---|---|---|---|
+  | msplat 1.1.4 (4 runs) | 25.36 dB (25.32-25.43) | 0.877 | 1.85 M | 9.3 min | 17-18 GB |
+  | Brush v0.3.0 (2 seeds) | 26.09 dB (26.08-26.10) | 0.895 | 1.63 M | 26 min | 4.3-5.2 GB |
+  | Brush `main` d43bd1e (2 seeds) | 26.19 dB (26.18-26.20) | 0.897 | 1.59 M | 25-29 min | 6.1-6.2 GB |
+
+  msplat matches the original 3DGS (independent reruns on truck: 25.25-25.41 dB) and is 2.7× faster, but it fails the criterion: 0.83 dB below Brush `main`, with three times the memory. **Decided (2026-12-09): Brush `main` pinned at d43bd1e.** Times were measured on AC power only: on battery, and with the lid closed, msplat took 21-37 min for the same run.
+- *Integrating Brush.* `brush-cli` (headless, added after v0.3.0) prints no progress when its output is not a terminal. `brush-c` offers a blocking `train_and_save` with a per-step progress callback but no cancellation. Live preview in both cases goes through `.ply` exports every N steps (`--export-every`). Settle in M3: subprocess with progress from logs, or a small wrapper over `brush-c` that prints progress and is cancelled by killing it.
+- A custom trainer is excluded: a differentiable rasterizer with backward pass and densification in Metal is a project of its own.
+
+**Viewer and editor: SuperSplat in a `WKWebView` (decided 2026-12-09).** Alternatives were SuperSplat as an external browser tool, and a native Metal viewer/editor built on MetalSplatter. Embedding removes the native editor (the largest and riskiest part of the plan, including SH rotation when baking transforms) and brings 8 selection tools, transforms and every export format.
+
+- *Integration* (validated in `spike/webview-host/`): a `WKURLSchemeHandler` serves the SuperSplat build and the project files under one origin (`studio://app/…` and `studio://app/project/…`): a second host would be cross-origin and WebKit blocks the fetch. The handler must support single `Range` requests and identify tasks with a per-request token, because SuperSplat probes with an aborted `Range: bytes=0-0` request and a new task can reuse the freed task's address. Files open through `?load=<url>&filename=<name>`; the app drives the editor through `window.editor` (layers, selection, history, viewport, `files.export`); exports arrive as downloads, captured with `WKDownloadDelegate` into the project. No fork of SuperSplat is needed. Use a non-persistent website data store unless SuperSplat preferences should survive restarts.
+- *Spike results* (3M-gaussian synthetic PLY, 710 MiB, SH degree 3, window 1512×872 pt at 2× scale, three consecutive runs): WebGPU available in the `WKWebView` (secure context, Apple adapter). Load in 2.9-3.0 s. 30 fps while orbiting at 3024×1744 px. Selecting splats with opacity < 0.1 (408,956) and deleting them, then exporting, gives a PLY of 2,591,044 gaussians, bit-exact on positions, SH, scales and rotations in the original coordinate frame (the 180° display rotation is not baked). Normals are dropped and opacity differs by at most 4×10⁻⁴ in logit.
+- *Open point:* 30 fps on a synthetic scene with heavy overlap is usable for editing but below the 60 fps a native renderer would target. Measure again on a real trained scene in M5.
+
+**SfM.** COLMAP. RealityKit's `PhotogrammetrySession` returns poses and a sparse point cloud natively, but does not reliably expose camera intrinsics, so it is not enough for 3DGS.
+
+- *GPU matcher.* The app does feature matching itself instead of relying on COLMAP's CPU path: read SIFT descriptors from `database.db`, brute-force match on the GPU (descriptor matrix product, ratio test, mutual check), write the raw matches straight into the `matches` table and run `colmap geometric_verifier` (multi-threaded). `matches_importer` is not used: it loads text match lists on a single thread (577 s for 1.9M matches). Metal/MPSGraph in the app, PyTorch MPS for prototyping.
+  - *Prototype* (`spike/scripts/gpu_match.py`, PyTorch MPS): matches identical to COLMAP's CPU brute force on all 7,544 matched pairs of the iPhone spike (1,860,530 matches). Matching 122 s plus verification 60-110 s, against 61 min on CPU. With identical raw matches, the mapper produced one model of 199 images on the GPU run and three models (171 + 31 + 10) on the CPU run: RANSAC draws in verification differ slightly (3,532 vs 3,522 verified pairs), and incremental SfM on this capture is unstable enough for that to change the outcome.
+  - *Lessons for the Metal version.* The dot products of uint8 descriptors are exact in fp32. The GPU queue must be bounded: queuing a whole row of pairs allocated their distance matrices at once (14 GiB for 40 large pairs) and pushed the machine into swap. Top-2 via two max reductions instead of `topk`, which is ~10× slower on MPS. Pairs with fewer than 15 matches are dropped, as COLMAP does. On MPS, varying tensor shapes recompile kernels; padding descriptor counts to multiples of 512 cut the run from 406 s to 142 s. A fused Metal kernel (matrix product + running top-2) would avoid materializing the distance matrix entirely.
+- *Porting COLMAP's CUDA code to Metal: rejected.* Even with COLMAP frozen, it means rewriting the SiftGPU kernels and host code for feature extraction, which already takes ~30 s on CPU. Matching alone is the bottleneck, and the GPU matcher above solves it with far less code.
+- *Learned features* (ALIKED or SuperPoint + LightGlue on MPS) are a fallback if SIFT fails on low-texture scenes such as white walls. Not in v1 unless needed: they add PyTorch as a dependency.
+
+**Reference datasets.** Own captures (iPhone + Neo 2) or the public Tanks and Temples "truck" scene preprocessed by the 3DGS authors. Pending.
+
+## Milestones
+
+Estimates assume full-time work.
+
+### M0: setup and spike (~1 week)
+
+- Toolchain ready (done).
+- Two reference datasets. The first iPhone capture (`IMG_1992.MOV`, a room filmed mostly by rotating in place) does not constrain the focal length: COLMAP converged to implausible intrinsics with both `OPENCV` (fx ≠ fy by 5%) and `SIMPLE_RADIAL` (f ≈ 3160 px, about twice the expected value). Re-capture with more translation, or fix the intrinsics from a calibration.
+- Train msplat and Brush on the same undistorted input (done on truck, see Trainer under decisions).
+- SuperSplat in `WKWebView`: done, see "Viewer and editor" under decisions.
+
+**Verify:** a table with PSNR, training time and peak memory for both trainers, and the decisions taken from those numbers.
+
+### M1: project model and ingest (1-2 weeks)
+
+- Manifest and pipeline state machine (done, `StudioCore/`).
+- Import of videos and photos (copy and hashing done; file picker in the app pending).
+- Frame extraction with configurable rate or count, HDR to SDR.
+- Blur scoring and frame grid to review/override discards.
+
+**Verify:**
+
+- Unit tests for the state machine: skip, invalidation, recovery after crash.
+- An HLG iPhone video produces SDR frames with correct colors (compared against a reference frame).
+- Frames hand-labelled as blurry land in the low percentile of the blur score.
+
+### M2: SfM (2-3 weeks)
+
+- COLMAP runner: feature extraction, matcher chosen by image count and source type, mapper, undistortion, `sparse/0` layout.
+- GPU matcher in Metal (see SfM under open decisions), porting the validated PyTorch prototype. Matches written to the `matches` table, then `geometric_verifier`.
+- Progress parsed from stdout, cancellation of the whole process group.
+- Diagnostics: share of registered images, number of models, mean reprojection error.
+- Sparse point cloud and camera frusta in the preview (M4).
+
+**Verify:**
+
+- On both reference datasets at least 95% of images registered in a single model.
+- Cancelling mid-run leaves the step `failed`, and rerunning it succeeds.
+- GPU matcher vs COLMAP CPU brute force on the same database: at least 99% of the CPU matches reproduced, and at least 10× faster.
+
+### M3: training (~1 week)
+
+- Integration of Brush (see "Integrating Brush" under decisions).
+- Few exposed parameters: iterations, SH degree.
+- Live progress and preview, cancellation, multiple runs per project.
+
+**Verify:** spike metrics reproduced within noise; every run reproducible from its saved config.
+
+### M4: preview (~1 week)
+
+- MetalSplatter view for the live training preview and for trained runs, with orbit navigation.
+- Sparse point cloud and SfM camera frusta; jump to the view of an SfM camera.
+
+**Verify:** preview updates while training without slowing it by more than ~10%; golden-image tests with tolerance.
+
+### M5: editor integration (~1 week)
+
+- SuperSplat build bundled in the app, served by the scheme handler from the spike (same origin, `Range` support, per-request tokens).
+- Open a run's `.ply` in the editor; save edits back to `edits/<id>.ply` through `window.editor.files.export` and `WKDownloadDelegate`.
+- A/B comparison between runs as two layers in the editor.
+- Measure fps on a real trained scene (see the open point under decisions).
+
+**Verify:**
+
+- Load then export with no edits keeps positions, SH, scales and rotations bit-exact.
+- An edit made through `window.editor` (select by property, delete) produces the expected splat count in the saved file.
+- Load and save survive five consecutive app restarts (the scheme-handler race showed up only on some runs).
+
+**Total:** ~7-9 weeks.
+
+## Risks
+
+- **Brush has no release since v0.3.0 (Sep 2025)** and `main` builds against git branches of burn and of a cubecl fork. `Cargo.lock` pins their commits, but a deleted branch can make them unfetchable. Mitigated: `spike/tools/brush-main-d43bd1e/` holds the binary, the source tree and every dependency vendored with `cargo vendor` (1.0 GB); an offline build from it (`cargo build --release --locked --offline -p brush-cli`, empty `CARGO_HOME`) succeeded. The folder is outside git: back it up. Keep the trainer isolated in one module; msplat (2.7× faster, 0.8 dB lower) is the fallback.
+- **SuperSplat and WebKit.** The editor depends on WebGPU in `WKWebView` and on the `window.editor` API of the pinned SuperSplat version; both are external. Upgrade SuperSplat only deliberately, rerunning the M5 checks. If WebGPU in `WKWebView` breaks, the fallback is opening the bundled build in Safari.
+- **The pinned COLMAP still links against Homebrew dependencies** (faiss, Ceres, Boost, …) that keep upgrading. If an upgrade breaks it, build COLMAP 4.2.1 from its release tag and keep the binary in the project.
+- **Hard captures will make COLMAP fail.** M2 diagnostics are there to explain why, not to make every capture work.

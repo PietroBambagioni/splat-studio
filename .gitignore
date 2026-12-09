@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+
+# Python
+.venv/
+__pycache__/
+
+# Spike: datasets, downloaded tools, training outputs, Brush's autotune cache
+spike/data/
+spike/runs/
+spike/tools/
+spike/target/
+
+# Source captures
+*.MOV
+*.mov
+*.mp4
