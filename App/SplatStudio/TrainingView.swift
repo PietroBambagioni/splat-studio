@@ -6,6 +6,7 @@ import SwiftUI
 /// the right.
 struct TrainingView: View {
     @Bindable var model: ProjectModel
+    let openInEditor: (ProjectModel.RunEntry) -> Void
     /// The run in the preview. Nil follows the newest run, so a run shows while it trains.
     @State private var selection: URL?
 
@@ -50,7 +51,7 @@ struct TrainingView: View {
                 "No Runs", systemImage: "cube.transparent",
                 description: Text("Each training run gets its own folder in runs/."))
         } else {
-            List(model.runs, selection: $selection) { RunRow(model: model, entry: $0) }
+            List(model.runs, selection: $selection) { RunRow(model: model, entry: $0, openInEditor: openInEditor) }
                 .listStyle(.inset)
         }
     }
@@ -97,6 +98,7 @@ struct TrainingView: View {
 private struct RunRow: View {
     let model: ProjectModel
     let entry: ProjectModel.RunEntry
+    let openInEditor: (ProjectModel.RunEntry) -> Void
 
     var body: some View {
         let run = entry.run
@@ -132,6 +134,8 @@ private struct RunRow: View {
             }
         }
         .contextMenu {
+            Button("Open in Editor") { openInEditor(entry) }
+                .disabled(entry.run.status == .running)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.folder]) }
         }
     }

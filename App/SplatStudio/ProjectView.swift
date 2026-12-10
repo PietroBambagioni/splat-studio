@@ -2,7 +2,7 @@ import StudioCore
 import SwiftUI
 
 struct ProjectView: View {
-    enum Tab: String { case frames, training }
+    enum Tab: String { case frames, training, editor }
 
     @Bindable var model: ProjectModel
     @State private var choosingSources = false
@@ -15,16 +15,24 @@ struct ProjectView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                SourcesPanel(model: model, choosingSources: $choosingSources)
+            // The editor gets the whole window.
+            if tab != .editor {
+                HStack(alignment: .top, spacing: 0) {
+                    SourcesPanel(model: model, choosingSources: $choosingSources)
+                    Divider()
+                    PipelinePanel(model: model)
+                }
+                .frame(height: 320)
                 Divider()
-                PipelinePanel(model: model)
             }
-            .frame(height: 320)
-            Divider()
             switch tab {
             case .frames: FrameGridView(model: model)
-            case .training: TrainingView(model: model)
+            case .training:
+                TrainingView(model: model) { entry in
+                    tab = .editor
+                    Task { await model.editor.open(run: entry) }
+                }
+            case .editor: EditorView(model: model)
             }
         }
         .toolbar {
@@ -32,6 +40,7 @@ struct ProjectView: View {
                 Picker("View", selection: $tab) {
                     Text("Frames").tag(Tab.frames)
                     Text("Training").tag(Tab.training)
+                    Text("Editor").tag(Tab.editor)
                 }
                 .pickerStyle(.segmented)
             }

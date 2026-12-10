@@ -55,6 +55,8 @@ final class ProjectModel {
     private var trainTask: Task<Void, Never>?
     /// Created on first use: it sets up Metal.
     @ObservationIgnored lazy var preview = PreviewModel()
+    /// Created on first use: it sets up a web view.
+    @ObservationIgnored lazy var editor = EditorModel(store: store)
     var errorMessage: String?
 
     init(store: ProjectStore) async {
