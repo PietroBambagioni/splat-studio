@@ -22,6 +22,6 @@ let package = Package(
                 .product(name: "SplatIO", package: "MetalSplatter"),
             ]),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
-        .testTarget(name: "StudioPreviewTests", dependencies: ["StudioPreview", "StudioCore"]),
+        .testTarget(name: "StudioPreviewTests", dependencies: ["StudioPreview", "StudioCore"], exclude: ["Golden"]),
     ]
 )

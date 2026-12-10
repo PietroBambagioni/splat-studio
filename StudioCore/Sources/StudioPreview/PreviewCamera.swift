@@ -97,7 +97,7 @@ public struct PreviewCamera: Equatable, Sendable {
     }
 
     /// Center and camera-to-world rotation (COLMAP camera axes) of an image.
-    private static func pose(of image: ColmapModel.Image) -> (center: SIMD3<Double>, cameraToWorld: simd_quatd) {
+    static func pose(of image: ColmapModel.Image) -> (center: SIMD3<Double>, cameraToWorld: simd_quatd) {
         let worldToCamera = simd_quatd(real: image.rotation.x, imag: [image.rotation.y, image.rotation.z, image.rotation.w])
         return (-worldToCamera.inverse.act(image.translation), worldToCamera.inverse)
     }

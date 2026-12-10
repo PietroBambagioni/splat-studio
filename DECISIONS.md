@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: The preview draws points and cameras over the splats, with no depth buffer
+**Status:** decided
+**Context:** the offscreen renderer of M4 step 2 draws a snapshot with MetalSplatter, then the sparse points and the SfM camera frusta, and is checked against golden images.
+**Decision:** the color target is `bgra8Unorm_srgb` (MetalSplatter converts the splat colors to linear and expects the target to encode them; the overlay shader converts COLMAP's sRGB colors the same way). There is no depth buffer: points and frusta are drawn over the splats, so they stay visible inside a dense splat cloud, and MetalSplatter takes its single-pass path. Frusta are as deep as a twentieth of the median distance from the cameras to the scene's median point. The overlay shader is compiled from source when the renderer starts (a few milliseconds): a `.metal` file in the package would need a resource bundle of its own, copied into the app like MetalSplatter's. Golden images are 128×128 PNGs next to the tests, recorded with `STUDIOCORE_RECORD_GOLDEN=1`; a render passes if at most 16 pixels (0.1%) differ by more than 8 levels in a channel. On this Mac renders are identical from run to run; the overlay alone covers 93 pixels, so 0.5% (81) would have let a missing frustum through.
+**Alternatives:** depth-tested points (MetalSplatter's depth is the nearest splat's, so points would vanish behind faint splats); a precompiled shader library in the package's resources.
+**Sources:** MetalSplatter at 464eb37, `SplatProcessing.metal` (`sRGBToLinear` on output) and `SampleApp/Scene/MetalKitSceneRenderer.swift` (`bgra8Unorm_srgb`).
+
 ## 2026-12-10: Brush exports every 1000 steps, intermediate snapshots are pruned
 **Status:** approved by Pietro, provided training slows by at most ~10% (M4 "Verify")
 **Context:** the live preview shows Brush's PLY snapshots. With one every 5000 steps it would change every ~3 min on IMG_2006; late snapshots are ~100 MB, so exporting more often and keeping everything would fill the disk (30 snapshots, ~2.5 GB per 30k run).
