@@ -58,7 +58,7 @@ exit code.
 Checks on real data are test suites that run only when their environment variables are set (they
 need COLMAP, Brush or captures, and take seconds to minutes); the variables are documented above
 each suite: `RealMediaChecks`, `RealColmapModelCheck`, `RealGPUMatcherCheck`, `RealSfMCheck`,
-`RealSfMCancelCheck`, `RealBrushCheck`. Use `-c release` for timings. Put their output in `video/`.
+`RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`. Use `-c release` for timings. Put their output in `video/`.
 
 ## Conventions
 

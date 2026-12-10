@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "StudioCore", targets: ["StudioCore"]),
         .library(name: "StudioPreview", targets: ["StudioPreview"]),
+        .library(name: "StudioEditor", targets: ["StudioEditor"]),
     ],
     dependencies: [
         // Past the 1.0.1 tag, which rejects PLYs with SH degree 1 or 2 (see DECISIONS.md).
@@ -21,7 +22,9 @@ let package = Package(
                 .product(name: "MetalSplatter", package: "MetalSplatter"),
                 .product(name: "SplatIO", package: "MetalSplatter"),
             ]),
+        .target(name: "StudioEditor"),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
         .testTarget(name: "StudioPreviewTests", dependencies: ["StudioPreview", "StudioCore"], exclude: ["Golden"]),
+        .testTarget(name: "StudioEditorTests", dependencies: ["StudioEditor"]),
     ]
 )

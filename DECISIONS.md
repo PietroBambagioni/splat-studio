@@ -16,6 +16,26 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: The editor lives in a StudioEditor target and an Editor tab
+**Status:** approved by Pietro
+**Context:** M5 embeds SuperSplat v3.10.2 in a `WKWebView`, as validated by `spike/webview-host`. The code (scheme handler, the session that drives `window.editor`, export capture) needed a home, and the editor a place in the window.
+**Decision:** a `StudioEditor` library target in the StudioCore package, like `StudioPreview`: byte ranges and path resolution are unit tests, and the three M5 "Verify" checks run against a real `WKWebView` in a suite enabled by environment variables. In the app, a third tab (Frames, Training, Editor); on the Editor tab the Sources and Pipeline panels are hidden so SuperSplat gets the window, and a run's context menu opens it there. The web view uses a non-persistent data store, as in the spike: SuperSplat keeps session state in web storage, and a leftover session can open dialogs that block a load. The SuperSplat build is bundled as built (`dist/`, 29 MB of which 18 MB are source maps, kept for the Web Inspector), referenced from `spike/tools/` like brush-cli.
+**Measured:** `RealEditorCheck` on 2000 random splats of SH degree 3: SuperSplat writes the splats in another (spatial) order, so the round trip pairs them by exact position; then positions, scales, rotations and SH are bit-exact and opacity is within 1.1×10⁻⁵ in logit. Deleting the splats with opacity below 0.1 leaves exactly the others, and five fresh sessions in a row load and export. `EditorSession.open` does not wait for `viewport.ready()`: it waits for a frame, and WebKit draws none while the view is hidden (another Space, a full-screen app), which hung the first run of the check.
+**Alternatives:** the code in the app target (the Verify checks only by hand); a separate editor window (more room, but window management per project).
+
+## 2026-12-10: Edits are saved as edits/<id>.ply with a JSON record beside them
+**Status:** approved by Pietro
+**Context:** `PLAN.md` puts saved edits in `edits/<id>.ply`; the project needs to know what each edit came from.
+**Decision:** `<id>` is the save time, `yyyyMMdd-HHmmss` (with `-2`, `-3`… within the same second, as run folders), and `edits/<id>.json` records the source (a run folder and export step, or another edit), the splat count and the date, like `run.json` for runs.
+**Alternatives:** the source in the file name only (`<run>_<step>_<n>.ply`): no new file, but the source of an edit of an edit gets lost or the names grow.
+
+## 2026-12-10: A/B comparison loads both files when the editor page opens
+**Status:** decided
+**Context:** M5 compares two runs as two layers. SuperSplat's `window.editor.files.importUrl` accepts only `http:` and `https:` URLs (`editor-session.ts`), so a second file from the `studio://` scheme cannot be added to an open page.
+**Decision:** comparing reloads the editor page with two `load` and `filename` query parameters; SuperSplat's `main.ts` imports every `load` parameter as a layer. A reload discards unsaved edits, so the app asks before comparing when there are any.
+**Alternatives:** serving files over a local HTTP server (a listening socket for a single-user app, and a second origin); fetching the file in the page and simulating a drop (depends on SuperSplat's drop handler, not on its API).
+**Sources:** SuperSplat v3.10.2 `src/main.ts` (`searchParams.getAll('load')`), `src/editor-session.ts` (`files.importUrl`).
+
 ## 2026-12-10: The preview sits in the Training tab, drawn on demand
 **Status:** decided
 **Context:** M4 step 4 puts the renderer in the app: the selected run (or the one training) with the sparse points and the SfM cameras.
