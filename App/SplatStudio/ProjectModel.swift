@@ -1,0 +1,193 @@
+import Foundation
+import StudioCore
+
+/// UI state of an open project. `ProjectStore` owns the data on disk; this mirrors it after each
+/// change and holds the edits not applied yet: the frame parameters and the manual overrides.
+@Observable
+final class ProjectModel {
+    struct Cell: Identifiable {
+        let frame: FrameIndex.Frame
+        /// Selection with the pending overrides.
+        let entry: BlurReport.Entry
+        /// Score relative to the sharpest candidate of its group, 0-1; nil for photos. The raw
+        /// Laplacian variance depends on content (a sharp white wall scores low), so only scores
+        /// within a group compare.
+        let relativeScore: Double?
+        let isOverridden: Bool
+        var id: String { frame.name }
+    }
+
+    let store: ProjectStore
+    let thumbnails = ThumbnailCache()
+    var root: URL { store.root }
+
+    private(set) var manifest: ProjectManifest
+    private(set) var frames: [FrameIndex.Frame] = []
+    /// Scores of the last blur run, aligned with `frames`; empty before it.
+    private(set) var scores: [Double] = []
+    var parameters: FramesStep.Parameters
+    var overrides: [String: BlurStep.Decision]
+    var sfmParameters: SfMStep.Parameters
+    /// Diagnostics of the last SfM run.
+    private(set) var sfmReport: SfMReport?
+    /// What the running step is doing; nil when idle.
+    private(set) var progress: StepProgress?
+    private(set) var isImporting = false
+    private(set) var runStartedAt: Date?
+    private var runTask: Task<Void, Never>?
+    var errorMessage: String?
+
+    init(store: ProjectStore) async {
+        self.store = store
+        let manifest = await store.manifest
+        self.manifest = manifest
+        parameters = Self.decode(manifest.steps[.frames]?.parameters) ?? .init()
+        overrides = (Self.decode(manifest.steps[.blur]?.parameters) as BlurStep.Parameters?)?.overrides ?? [:]
+        sfmParameters = Self.decode(manifest.steps[.sfm]?.parameters) ?? .init()
+        loadOutputs()
+    }
+
+    var isRunning: Bool { runTask != nil }
+
+    /// Progress of `step` while it runs.
+    func progress(of step: StepID) -> StepProgress? {
+        progress?.step == step && manifest.steps[step]?.status == .running ? progress : nil
+    }
+    var isBusy: Bool { isRunning || isImporting }
+
+    /// Parameters of the last completed frames run.
+    var appliedParameters: FramesStep.Parameters? { Self.decode(doneRecord(.frames)?.parameters) }
+    var appliedOverrides: [String: BlurStep.Decision] {
+        (Self.decode(doneRecord(.blur)?.parameters) as BlurStep.Parameters?)?.overrides ?? [:]
+    }
+    var hasPendingChanges: Bool { parameters != appliedParameters || overrides != appliedOverrides }
+    /// Frame names are reused when frames are extracted again, so changed parameters void the overrides.
+    var runClearsOverrides: Bool { !overrides.isEmpty && appliedParameters.map { $0 != parameters } == true }
+
+    func frameURL(_ name: String) -> URL {
+        root.appending(path: StepID.frames.directoryName).appending(path: name)
+    }
+
+    /// Key for cached thumbnails: frame names repeat across runs of the frames step.
+    func thumbnailKey(_ name: String) -> String {
+        "\(manifest.steps[.frames]?.startedAt.timeIntervalSince1970 ?? 0)/\(name)"
+    }
+
+    var cells: [Cell] {
+        guard !scores.isEmpty else { return [] }
+        let entries = BlurStep.select(frames: frames, scores: scores, overrides: overrides)
+        var best: [Int: Double] = [:]
+        for (frame, score) in zip(frames, scores) {
+            if let group = frame.group { best[group] = max(best[group] ?? 0, score) }
+        }
+        return zip(frames, entries).map { frame, entry in
+            let relative = frame.group.flatMap { best[$0] }.map { $0 > 0 ? entry.score / $0 : 1 }
+            return Cell(frame: frame, entry: entry, relativeScore: relative, isOverridden: overrides[frame.name] != nil)
+        }
+    }
+
+    /// First click inverts the automatic decision, the second restores it.
+    func toggle(_ name: String) {
+        if overrides[name] != nil {
+            overrides[name] = nil
+        } else if let index = frames.firstIndex(where: { $0.name == name }), !scores.isEmpty {
+            let automatic = BlurStep.select(frames: frames, scores: scores, overrides: [:])[index]
+            overrides[name] = automatic.selected ? .drop : .keep
+        }
+    }
+
+    func revert() {
+        parameters = appliedParameters ?? .init()
+        overrides = appliedOverrides
+    }
+
+    func importSources(_ urls: [URL]) async {
+        guard !isBusy else { return }
+        isImporting = true
+        defer { isImporting = false }
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                try await store.importSource(at: url)
+            } catch {
+                errorMessage = "Cannot import \(url.lastPathComponent): \(message(for: error))"
+                break
+            }
+        }
+        manifest = await store.manifest
+    }
+
+    /// Runs the pipeline up to `last`. Unchanged steps are skipped by their fingerprint, so
+    /// applying new overrides reruns blur and whatever follows it.
+    func run(through last: StepID) {
+        guard !isBusy else { return }
+        if runClearsOverrides { overrides = [:] }
+        let steps: [any PipelineStep] = [
+            FramesStep(parameters: parameters), BlurStep(parameters: .init(overrides: overrides)),
+            SfMStep(parameters: sfmParameters), UndistortStep(),
+        ]
+        let count = (StepID.allCases.firstIndex(of: last) ?? 0) + 1
+        runStartedAt = .now
+        runTask = Task {
+            do {
+                _ = try await store.run(Array(steps.prefix(count))) { progress in
+                    Task { @MainActor in self.progress = progress }
+                }
+            } catch is CancellationError {
+            } catch {
+                errorMessage = message(for: error)
+            }
+            manifest = await store.manifest
+            loadOutputs()
+            runTask = nil
+            runStartedAt = nil
+            progress = nil
+        }
+    }
+
+    func cancel() {
+        runTask?.cancel()
+    }
+
+    /// Picks up step status changes while a run is in progress, and the outputs of steps that
+    /// just finished, so their results show before the whole run ends.
+    func refreshManifest() async {
+        let done = { (manifest: ProjectManifest) in Set(manifest.steps.filter { $0.value.status == .done }.keys) }
+        let before = done(manifest)
+        manifest = await store.manifest
+        // Only when a step finished: a step that starts keeps the old outputs on screen.
+        if !done(manifest).isSubset(of: before) { loadOutputs() }
+    }
+
+    private func doneRecord(_ step: StepID) -> StepRecord? {
+        manifest.steps[step].flatMap { $0.status == .done ? $0 : nil }
+    }
+
+    private func loadOutputs() {
+        frames = doneRecord(.frames).flatMap { _ in
+            read(FrameIndex.self, at: root.appending(path: StepID.frames.directoryName).appending(path: FrameIndex.fileName))
+        }?.frames ?? []
+        let report = doneRecord(.blur).flatMap { _ in
+            read(BlurReport.self, at: root.appending(path: StepID.blur.directoryName).appending(path: BlurReport.fileName))
+        }
+        scores = report.flatMap { $0.entries.map(\.name) == frames.map(\.name) ? $0.entries.map(\.score) : nil } ?? []
+        sfmReport = doneRecord(.sfm).flatMap { _ in
+            read(SfMReport.self, at: root.appending(path: StepID.sfm.directoryName).appending(path: SfMReport.fileName))
+        }
+    }
+
+    private func read<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
+        do {
+            return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+        } catch {
+            errorMessage = "Cannot read \(url.lastPathComponent): \(message(for: error))"
+            return nil
+        }
+    }
+
+    private static func decode<T: Decodable>(_ value: JSONValue?) -> T? {
+        guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
