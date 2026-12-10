@@ -8,10 +8,26 @@
 
 /* Begin PBXBuildFile section */
 		5A0000000000000000000010 /* StudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0000000000000000000011 /* StudioCore */; };
+		5A0000000000000000000014 /* brush-cli in Copy Trainer */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* brush-cli */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5A0000000000000000000015 /* Copy Trainer */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				5A0000000000000000000014 /* brush-cli in Copy Trainer */,
+			);
+			name = "Copy Trainer";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		5A0000000000000000000001 /* SplatStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SplatStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A0000000000000000000013 /* brush-cli */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "brush-cli"; path = "../spike/tools/brush-main-d43bd1e/brush-cli"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +54,7 @@
 			isa = PBXGroup;
 			children = (
 				5A0000000000000000000002 /* SplatStudio */,
+				5A0000000000000000000013 /* brush-cli */,
 				5A0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -60,6 +77,7 @@
 				5A0000000000000000000007 /* Sources */,
 				5A0000000000000000000003 /* Frameworks */,
 				5A0000000000000000000008 /* Resources */,
+				5A0000000000000000000015 /* Copy Trainer */,
 			);
 			buildRules = (
 			);

@@ -17,6 +17,13 @@ final class ProjectModel {
         var id: String { frame.name }
     }
 
+    /// A training run on disk.
+    struct RunEntry: Identifiable {
+        let folder: URL
+        let run: TrainingRun
+        var id: URL { folder }
+    }
+
     let store: ProjectStore
     let thumbnails = ThumbnailCache()
     var root: URL { store.root }
@@ -35,6 +42,17 @@ final class ProjectModel {
     private(set) var isImporting = false
     private(set) var runStartedAt: Date?
     private var runTask: Task<Void, Never>?
+    /// Settings of the next training run. They start as those of the newest run, so a new run
+    /// repeats it (seed included) unless changed.
+    var trainingParameters = Brush.Parameters()
+    /// Runs in `runs/`, newest first.
+    private(set) var runs: [RunEntry] = []
+    /// Fingerprint of the current dataset; runs with another one trained on an older dataset.
+    private(set) var datasetFingerprint: String?
+    /// What Brush is doing; nil when no training runs.
+    private(set) var trainingProgress: (stage: String, fraction: Double?)?
+    private(set) var trainingStartedAt: Date?
+    private var trainTask: Task<Void, Never>?
     var errorMessage: String?
 
     init(store: ProjectStore) async {
@@ -45,15 +63,24 @@ final class ProjectModel {
         overrides = (Self.decode(manifest.steps[.blur]?.parameters) as BlurStep.Parameters?)?.overrides ?? [:]
         sfmParameters = Self.decode(manifest.steps[.sfm]?.parameters) ?? .init()
         loadOutputs()
+        if let newest = runs.first { trainingParameters = newest.run.parameters }
     }
 
     var isRunning: Bool { runTask != nil }
+    var isTraining: Bool { trainTask != nil }
 
     /// Progress of `step` while it runs.
     func progress(of step: StepID) -> StepProgress? {
         progress?.step == step && manifest.steps[step]?.status == .running ? progress : nil
     }
-    var isBusy: Bool { isRunning || isImporting }
+    var isBusy: Bool { isRunning || isImporting || isTraining }
+    var hasDataset: Bool { doneRecord(.undistort) != nil }
+
+    /// Brush holds out every 8th image, as in the M0 trainer comparison, and scores them.
+    var scoresHeldOutViews: Bool {
+        get { trainingParameters.evalSplitEvery != nil }
+        set { trainingParameters.evalSplitEvery = newValue ? 8 : nil }
+    }
 
     /// Parameters of the last completed frames run.
     var appliedParameters: FramesStep.Parameters? { Self.decode(doneRecord(.frames)?.parameters) }
@@ -146,8 +173,40 @@ final class ProjectModel {
         }
     }
 
+    /// Trains Brush, bundled in the app, on the dataset in a new run folder.
+    func train() {
+        guard !isBusy else { return }
+        guard let brush = Bundle.main.url(forAuxiliaryExecutable: "brush-cli") else {
+            errorMessage = "brush-cli is missing from the app bundle."
+            return
+        }
+        let parameters = trainingParameters
+        trainingStartedAt = .now
+        trainTask = Task {
+            do {
+                try await store.train(executable: brush, parameters: parameters, progress: StepReporter { stage, fraction in
+                    Task { @MainActor in
+                        guard self.isTraining else { return }  // An update that arrives after the end.
+                        // The run folder exists once Brush reports: list it as running.
+                        if self.trainingProgress == nil { self.loadRuns() }
+                        self.trainingProgress = (stage, fraction)
+                    }
+                })
+            } catch is CancellationError {
+            } catch {
+                errorMessage = message(for: error)
+            }
+            loadRuns()
+            trainTask = nil
+            trainingStartedAt = nil
+            trainingProgress = nil
+        }
+    }
+
+    /// Cancels the pipeline run or the training, whichever is running.
     func cancel() {
         runTask?.cancel()
+        trainTask?.cancel()
     }
 
     /// Picks up step status changes while a run is in progress, and the outputs of steps that
@@ -174,6 +233,17 @@ final class ProjectModel {
         scores = report.flatMap { $0.entries.map(\.name) == frames.map(\.name) ? $0.entries.map(\.score) : nil } ?? []
         sfmReport = doneRecord(.sfm).flatMap { _ in
             read(SfMReport.self, at: root.appending(path: StepID.sfm.directoryName).appending(path: SfMReport.fileName))
+        }
+        loadRuns()
+    }
+
+    /// Also takes the dataset fingerprint: undistortion may have replaced the dataset.
+    private func loadRuns() {
+        do {
+            runs = try store.runs().map { RunEntry(folder: $0.folder, run: $0.run) }
+            datasetFingerprint = try store.datasetFingerprint()
+        } catch {
+            errorMessage = "Cannot read the training runs: \(message(for: error))"
         }
     }
 

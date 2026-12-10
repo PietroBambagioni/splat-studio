@@ -2,8 +2,16 @@ import StudioCore
 import SwiftUI
 
 struct ProjectView: View {
+    enum Tab: String { case frames, training }
+
     @Bindable var model: ProjectModel
     @State private var choosingSources = false
+    #if DEBUG
+    // For automated screenshots: `-tab training`.
+    @State private var tab = UserDefaults.standard.string(forKey: "tab").flatMap(Tab.init(rawValue:)) ?? .frames
+    #else
+    @State private var tab = Tab.frames
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,7 +22,19 @@ struct ProjectView: View {
             }
             .frame(height: 320)
             Divider()
-            FrameGridView(model: model)
+            switch tab {
+            case .frames: FrameGridView(model: model)
+            case .training: TrainingView(model: model)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $tab) {
+                    Text("Frames").tag(Tab.frames)
+                    Text("Training").tag(Tab.training)
+                }
+                .pickerStyle(.segmented)
+            }
         }
         .navigationTitle(model.manifest.name)
         .navigationSubtitle(model.root.path(percentEncoded: false))
@@ -81,12 +101,7 @@ private struct PipelinePanel: View {
                 Text("Pipeline").font(.headline)
                 Spacer()
                 if let start = model.runStartedAt {
-                    ProgressView().controlSize(.small)
-                    TimelineView(.periodic(from: start, by: 1)) { context in
-                        Text(Duration.seconds(context.date.timeIntervalSince(start)), format: .time(pattern: .minuteSecond))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
+                    ElapsedTime(since: start)
                     Button("Cancel", systemImage: "stop.fill") { model.cancel() }
                 } else {
                     Button("Run", systemImage: "play.fill") { model.run(through: .undistort) }
@@ -135,6 +150,20 @@ private struct PipelinePanel: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// A spinner and the time elapsed since a start date, refreshed every second.
+struct ElapsedTime: View {
+    let since: Date
+
+    var body: some View {
+        ProgressView().controlSize(.small)
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            Text(Duration.seconds(context.date.timeIntervalSince(since)), format: .time(pattern: .minuteSecond))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
