@@ -16,6 +16,24 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: LoopMap stays out of the product for now
+**Status:** approved by Pietro (was P3)
+**Context:** [LoopMap](https://arxiv.org/abs/2612.10865) (Meta and CMU, 7 Dec 2026) estimates poses by looping the VGGT-Ω feedforward transformer until its tokens settle. It beats COLMAP and GLOMAP on pose accuracy across 23 datasets, most on hard view graphs and long sequences. For 3DGS on SMERF, though, COLMAP's cameras still train better (26.20 vs 25.62 dB PSNR). Plain PyTorch (no CUDA kernels, CPU documented, MPS not mentioned), 1B parameters (4.3 GB of weights), input at 512 px on the long side, 13 GB and 279 s for 500 frames on an H200 with offload. FAIR Noncommercial Research license, fine for a personal tool. Weights gated on Hugging Face. [Code](https://github.com/facebookresearch/loopmap), [weights](https://huggingface.co/facebook/loopmap).
+**Spike (2026-12-10, `spike/scripts/loopmap_poses.py`, code `c9000a8`, weights SHA-256 `7ac34169…`):** LoopMap on the 250 IMG_2006 frames at 512×288 on MPS (M4 Pro, nothing else running), adaptive stopping after 5 passes, memory-efficient schedule. Poses written as a COLMAP dataset at full resolution (per-frame PINHOLE cameras, 100k points from its depth, the original frames), then Brush with the settings of the other runs.
+
+| | COLMAP, incremental (product since P5) | LoopMap |
+|---|---|---|
+| Time for poses | 107 s mapping, ~4 min for the whole SfM step | 41 min (2458 s) |
+| Memory | not measured (CPU, plus the GPU matcher for photos) | 31.6 GB peak footprint |
+| Frames posed | 243 of 250 | 250 of 250 |
+| Agreement with the global COLMAP model | median 0.09°, 98% within 5°/5% | median 0.96°, 1.6% of the radius; 96.4% within 5°/5% |
+| Brush, held-out views | 37.00 dB, SSIM 0.963, worst 31.7 | 35.92 dB, SSIM 0.954, worst 32.0 |
+
+Two COLMAP mappers agree with each other within 0.1°; LoopMap is ten times further from both. The PSNR gap mixes poses and images (COLMAP's dataset is undistorted, LoopMap's uses the original frames, and every 8th of 250 instead of 243 images is held out), but it is what each pipeline would deliver end to end. On H200 the authors report 279 s for 500 frames; here 250 frames take 41 min.
+**Decision:** LoopMap does not enter the product: on this Mac it is 10-20× slower than COLMAP, needs 30 GB and a 4.6 GB model, and trains 1 dB worse on a capture COLMAP handles. Its strength, posing every frame without gross errors, matters only when COLMAP fails, and since the incremental mapper none of our captures does. It is revisited as a fallback if a capture fails; the spike environment and weights stay in `spike/tools/`.
+**Alternatives:** LoopMap as the default pose estimator (slower and less accurate here); as a fallback wired in now (a PyTorch runtime and a 4.6 GB model for a failure we have not seen); as an initializer for COLMAP (not tested).
+**Sources:** [paper](https://arxiv.org/abs/2612.10865), [code](https://github.com/facebookresearch/loopmap); `spike/scripts/loopmap_poses.py`, project `video/loopmap_2006`.
+
 ## 2026-12-10: SfM uses COLMAP's incremental mapper with relaxed registration; M2 checks poses
 **Status:** approved by Pietro (was P5; he left the choice to the agent). The holdout scenes below are still running: if they contradict it, this entry is revisited.
 **Context:** M2's registration criterion passed while the geometry was wrong: the global mapper (GLOMAP, merged into COLMAP 4 as `global_mapper`) flipped 80-100 truck cameras by 180° (Brush 19.8-20.8 dB) and, under exhaustive matching, misplaced a block of ~95 IMG_2006 cameras (32.3 dB). All mapper variants were run on the same verified matches and compared with a reference model after a robust similarity alignment: the 3DGS authors' model for truck, our sequential global model (36.94 dB) for IMG_2006.
