@@ -145,7 +145,7 @@ Estimates assume full-time work.
 ### M1: project model and ingest (1-2 weeks)
 
 - Manifest and pipeline state machine (done, `StudioCore/`).
-- Import of videos and photos (copy and hashing done; file picker in the app pending).
+- Import of videos and photos (done: copy and hashing in `ProjectStore.importSource`; in the app, the Import… file picker and drag and drop onto the project window).
 - Frame extraction with configurable rate or count, HDR to SDR (done, `FramesStep`: uniform candidates through a video composition; IMG_2006 gives 500 candidates in 11 s). HLG (iPhone HDR, also Dolby Vision 8.4) is read as the HLG signal and converted by `HLGToSDR`, a static display-light conversion after BT.2100/BT.2408-9: OOTF at 1000 cd/m², OOTF adjustment 1/1.15, reference white at 90% SDR, exponential highlight shoulder, BT.1886. AVFoundation's own conversion (reference white at ~60% SDR, identical with the Dolby Vision RPU stripped) cost SIFT 26% of its keypoints on IMG_2007. IMG_2007: 424 4K candidates in 29 s; mean error against the numpy reference 1.3/255 (`spike/scripts/check_hlg_tonemap.py`). PQ is left to AVFoundation.
 - Blur scoring (done, `BlurStep`: Laplacian variance, sharpest candidate per group, manual overrides; 500 frames in 1.7 s) and frame grid to review/override discards (done, app: one window, recent projects, sources, pipeline with frame parameters, grid with sharpness relative to the group, click to invert the automatic choice, Quick Look, Apply reruns blur only).
 
