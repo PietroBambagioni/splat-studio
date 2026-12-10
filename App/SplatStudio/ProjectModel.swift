@@ -53,6 +53,8 @@ final class ProjectModel {
     private(set) var trainingProgress: (stage: String, fraction: Double?)?
     private(set) var trainingStartedAt: Date?
     private var trainTask: Task<Void, Never>?
+    /// Created on first use: it sets up Metal.
+    @ObservationIgnored lazy var preview = PreviewModel()
     var errorMessage: String?
 
     init(store: ProjectStore) async {

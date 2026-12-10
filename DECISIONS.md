@@ -16,6 +16,12 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: The preview sits in the Training tab, drawn on demand
+**Status:** decided
+**Context:** M4 step 4 puts the renderer in the app: the selected run (or the one training) with the sparse points and the SfM cameras.
+**Decision:** the Training tab keeps the settings in its left column and gets the run list under them, with rows on three lines (date; steps and SH degree; scores or progress); the preview takes the whole right side. With the list beside the preview, as in M3, a `VSplitView` gave the preview a quarter of the height and ignored ideal heights. With no selection the preview follows the newest run, and Train clears the selection, so a new run shows as it trains. The preview shows the run's newest `export_<step>.ply`, checking for a newer one every 2 seconds while the run trains; loads are chained so snapshots change in order. Points and frusta come from `dataset/sparse/0`, the model Brush trains on (centered principal point, as `PreviewCamera` assumes); the view starts at the first SfM image, and buttons step through the images. The Metal view is paused and draws when the camera, the snapshot or a toggle changes, then twice more as sorts complete: the first sort to finish may have started before the change. A frame where MetalSplatter skipped the splats is not presented. Drag orbits around the scene's up, ⌥-drag or right-drag pans, scroll or pinch zooms. The `PreviewModel` lives in `ProjectModel`, created on first use, so switching tabs keeps the camera and the loaded snapshot.
+**Alternatives:** continuous drawing at the display rate (keeps the GPU busy while Brush trains); a single settle frame (can leave a frame sorted for the previous viewpoint); file-system events instead of polling (Brush writes in place, so an event does not mean a complete file; the size check handles that either way, and 2 s polling of one folder costs nothing).
+
 ## 2026-12-10: Snapshots are size-checked before SplatIO parses them
 **Status:** decided
 **Context:** Brush writes `export_<step>.ply` in place (`tokio::fs::write` in `export_checkpoint`, `brush-process/src/train_stream.rs`), so the live preview can open a snapshot half written. A test with a truncated PLY never returned: in SplatIO at 464eb37, `SplatPLYSceneReader.read()` iterates PLYIO's element stream inside a `Task` with no `catch`, so PLYIO's `unexpectedEndOfFile` is dropped and the output stream is never finished; `readAll()` waits forever.

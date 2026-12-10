@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5A0000000000000000000010 /* StudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0000000000000000000011 /* StudioCore */; };
+		5A0000000000000000000016 /* StudioPreview in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0000000000000000000017 /* StudioPreview */; };
 		5A0000000000000000000014 /* brush-cli in Copy Trainer */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* brush-cli */; };
 /* End PBXBuildFile section */
 
@@ -44,6 +45,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5A0000000000000000000010 /* StudioCore in Frameworks */,
+				5A0000000000000000000016 /* StudioPreview in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -89,6 +91,7 @@
 			name = SplatStudio;
 			packageProductDependencies = (
 				5A0000000000000000000011 /* StudioCore */,
+				5A0000000000000000000017 /* StudioPreview */,
 			);
 			productName = SplatStudio;
 			productReference = 5A0000000000000000000001 /* SplatStudio.app */;
@@ -269,6 +272,10 @@
 		5A0000000000000000000011 /* StudioCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = StudioCore;
+		};
+		5A0000000000000000000017 /* StudioPreview */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StudioPreview;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

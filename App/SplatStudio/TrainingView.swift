@@ -2,27 +2,56 @@ import AppKit
 import StudioCore
 import SwiftUI
 
-/// Settings of the next Brush run on the left, the project's runs on the right.
+/// Settings of the next Brush run and the project's runs on the left, the preview of a run on
+/// the right.
 struct TrainingView: View {
     @Bindable var model: ProjectModel
+    /// The run in the preview. Nil follows the newest run, so a run shows while it trains.
+    @State private var selection: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            settings
-                .padding()
-                .frame(width: 300, alignment: .top)
-            Divider()
-            Group {
-                if model.runs.isEmpty {
-                    ContentUnavailableView(
-                        "No Runs", systemImage: "cube.transparent",
-                        description: Text("Each training run gets its own folder in runs/."))
-                } else {
-                    List(model.runs) { RunRow(model: model, entry: $0) }
-                        .listStyle(.inset)
-                }
+            VStack(spacing: 0) {
+                settings.padding()
+                Divider()
+                runList.frame(maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: 300)
+            Divider()
+            PreviewPanel(model: model.preview)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: model.datasetFingerprint) {
+            await model.preview.loadSparseModel(root: model.root, fingerprint: model.datasetFingerprint)
+        }
+        .task(id: PreviewedRun(folder: previewedRun?.folder, status: previewedRun?.run.status)) {
+            guard let run = previewedRun else { return }
+            let isTraining = run.run.status == .running
+            repeat {
+                await model.preview.showNewestSnapshot(of: run.folder, isTraining: isTraining)
+                guard isTraining else { return }
+                try? await Task.sleep(for: .seconds(2))
+            } while !Task.isCancelled
+        }
+    }
+
+    private struct PreviewedRun: Hashable {
+        let folder: URL?
+        let status: TrainingRun.Status?
+    }
+
+    private var previewedRun: ProjectModel.RunEntry? {
+        selection.flatMap { folder in model.runs.first { $0.folder == folder } } ?? model.runs.first
+    }
+
+    @ViewBuilder private var runList: some View {
+        if model.runs.isEmpty {
+            ContentUnavailableView(
+                "No Runs", systemImage: "cube.transparent",
+                description: Text("Each training run gets its own folder in runs/."))
+        } else {
+            List(model.runs, selection: $selection) { RunRow(model: model, entry: $0) }
+                .listStyle(.inset)
         }
     }
 
@@ -35,7 +64,10 @@ struct TrainingView: View {
                     ElapsedTime(since: start)
                     Button("Cancel", systemImage: "stop.fill") { model.cancel() }
                 } else {
-                    Button("Train", systemImage: "play.fill") { model.train() }
+                    Button("Train", systemImage: "play.fill") {
+                        selection = nil
+                        model.train()
+                    }
                         .disabled(!model.hasDataset || model.isBusy)
                         .keyboardShortcut("t")
                 }
@@ -68,31 +100,35 @@ private struct RunRow: View {
 
     var body: some View {
         let run = entry.run
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             status
             VStack(alignment: .leading, spacing: 2) {
-                Text(run.startedAt.formatted(date: .abbreviated, time: .shortened))
+                HStack {
+                    Text(run.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    if run.dataset != model.datasetFingerprint {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                            .help("Trained on an older dataset.")
+                    }
+                }
                 Text("\(run.parameters.iterations.formatted()) steps · SH \(run.parameters.shDegree)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if run.dataset != model.datasetFingerprint {
-                Image(systemName: "exclamationmark.triangle")
+                if run.status == .running, let progress = model.trainingProgress {
+                    HStack {
+                        Text(progress.stage)
+                        if let fraction = progress.fraction { ProgressView(value: fraction) }
+                    }
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .help("Trained on an older dataset.")
-            }
-            Spacer()
-            if run.status == .running, let progress = model.trainingProgress {
-                Text(progress.stage).foregroundStyle(.secondary)
-                if let fraction = progress.fraction {
-                    ProgressView(value: fraction).frame(width: 120)
+                } else {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .help(run.error ?? "")
                 }
-            } else {
-                Text(detail)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .help(run.error ?? "")
             }
         }
         .contextMenu {
