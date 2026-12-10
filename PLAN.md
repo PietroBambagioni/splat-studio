@@ -181,6 +181,8 @@ Estimates assume full-time work.
 - Spike metrics reproduced within noise. Passed 2026-12-10 (`RealBrushSpikeCheck`): truck, 30k steps, seed 42, every 8th image held out: 26.20 dB PSNR, SSIM 0.898 in 25.0 min, against 26.18 dB, 0.897 and 24.9 min in M0.
 - Every run reproducible from its saved config. Brush is not deterministic, so this means the same settings, trainer and dataset, and a score within 0.25 dB (set from the measured spread, see `DECISIONS.md`). Passed 2026-12-10 (`RealTrainingReproCheck`): three 30k runs of IMG_2006 from one `run.json`, 37.27, 37.23 and 37.34 dB (spread 0.11 dB). At 7k steps the spread is 0.31 dB.
 
+M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
+
 ### M4: preview (~1 week)
 
 - MetalSplatter view for the live training preview and for trained runs, with orbit navigation.
