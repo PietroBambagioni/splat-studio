@@ -12,16 +12,17 @@ struct SfMStepTests {
             ("I20261210 00:26:26.342135 0x16d997000 pairing.cc:562] Processing image [161/250]", "Matching features", 161.0 / 250),
             ("I20261210 00:26:26.342135 0x16d997000 pairing.cc:214] Processing block [2/5, 3/5]", "Matching features", 8.0 / 25),
             ("I20261210 00:52:41.1 0x16b913000 pairing.cc:996] Processing batch [3/10]", "Verifying matches", 0.2),
-            ("I20261210 00:27:40.1 0x1 global_mapper.cc:553] === Running rotation averaging ===", "Mapping: rotation averaging", nil),
+            ("I20261210 09:10:00.1 0x1 incremental_pipeline.cc:620] Registering image #99 (num_reg_frames=87)", "Mapping", 87.0 / 250),
         ]
         for (line, stage, fraction) in cases {
-            let parsed = try #require(SfMStep.progress(in: line), "\(line)")
+            let parsed = try #require(SfMStep.progress(in: line, images: 250), "\(line)")
             #expect(parsed.stage == stage)
             #expect(parsed.fraction == fraction)
         }
-        #expect(SfMStep.progress(in: "I2026 sift.cc:764] Creating SIFT CPU feature extractor") == nil)
-        #expect(SfMStep.progress(in: "Processed file [x/250]") == nil)
-        #expect(SfMStep.progress(in: "Processing image [3/0]") == nil)
+        #expect(SfMStep.progress(in: "I2026 sift.cc:764] Creating SIFT CPU feature extractor", images: 250) == nil)
+        #expect(SfMStep.progress(in: "Processed file [x/250]", images: 250) == nil)
+        #expect(SfMStep.progress(in: "Processing image [3/0]", images: 250) == nil)
+        #expect(SfMStep.progress(in: "incremental_pipeline.cc:620] Registering image #1 (num_reg_frames=2)", images: 0) == nil)
     }
 
     @Test func framesAreGroupedByCamera() throws {

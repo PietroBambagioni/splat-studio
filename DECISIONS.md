@@ -16,6 +16,21 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: SfM uses COLMAP's incremental mapper with relaxed registration; M2 checks poses
+**Status:** approved by Pietro (was P5; he left the choice to the agent). The holdout scenes below are still running: if they contradict it, this entry is revisited.
+**Context:** M2's registration criterion passed while the geometry was wrong: the global mapper (GLOMAP, merged into COLMAP 4 as `global_mapper`) flipped 80-100 truck cameras by 180° (Brush 19.8-20.8 dB) and, under exhaustive matching, misplaced a block of ~95 IMG_2006 cameras (32.3 dB). All mapper variants were run on the same verified matches and compared with a reference model after a robust similarity alignment: the 3DGS authors' model for truck, our sequential global model (36.94 dB) for IMG_2006.
+
+| Mapper | Truck, exhaustive | Truck, sequential | IMG_2006, sequential | IMG_2006, exhaustive |
+|---|---|---|---|---|
+| global | ~80 flipped | ~100 flipped | one model of 247 | ~95 misplaced |
+| global after `view_graph_calibrator` | 73 flipped | right, 251 | split 200 + 28 + 11 | split 218 + 22, 19 wrong |
+| incremental, defaults | right, 251 (26.06 dB) | not run | split 173 + 41 + 24 | split 217 + 28 |
+| incremental, relaxed registration | right, 251 | right, 251 | one model of 243 | not run |
+
+**Decision:** `SfMStep` (version 3) runs `mapper` with `--Mapper.abs_pose_min_num_inliers 15` (default 30), `--Mapper.abs_pose_min_inlier_ratio 0.15` (0.25) and `--Mapper.max_reg_trials 5` (3), for video and photos alike; matching stays automatic. Through the full pipeline: IMG_2006 243 of 250 frames in one model, Brush 37.00 dB (SSIM 0.963, worst view 31.7 dB) against 36.94 (0.960, 28.9) with the global mapper; truck 251 of 251, every camera right. Mapping takes about twice as long (107 s against 48 s on IMG_2006). M2's Verify gains a pose criterion, checked by `spike/scripts/pose_check.py`: at least 95% of the reference cameras within 5° and 5% of the scene radius. The tolerance was first proposed at 1° and 1%, but the IMG_2006 reference is itself an SfM estimate: the relaxed incremental model differs from it by at most 1.9° (90% within 1°/1%) while training slightly better, whereas real failures are 50-180° off. At 5°/5% the failures score 59-63% and the sound models 98-100%. The proposed Brush criterion (within 0.5 dB of M0 on truck) was dropped: truck trained on two near-identical models (63,326 vs 63,259 points, 0.570 vs 0.571 px, same focal) scored 26.06 and 27.43 dB, better on all 32 test views, because the undistorted images differ (977×544 vs 978×545 from the same frames). PSNR across datasets built differently measures the images, not the poses.
+**Alternatives:** keeping `global_mapper` (2× faster, wrong on symmetric scenes); `view_graph_calibrator` before it (fixes one case, splits video); the incremental defaults (split video into three models); later, if a capture still folds, Doppelgangers++ to drop false pairs or VidMap for video.
+**Sources:** [GLOMAP](https://arxiv.org/html/2407.20219v2) and [FastMap](https://arxiv.org/pdf/2505.04612) on global SfM failing on symmetric scenes, [COLMAP FAQ](https://colmap.github.io/faq.html), [Doppelgangers++](https://arxiv.org/pdf/2412.05826), [VidMap](https://arxiv.org/pdf/2607.27194), [visloc-rs on registration thresholds](https://github.com/rsasaki0109/visloc-rs/pull/222); projects `video/p5_2006`, `video/p5_truck`, `video/sfm_check_*`.
+
 ## 2026-12-10: Training runs live in `runs/<date-time>/`, outside the step chain
 **Status:** approved by Pietro (was P4)
 **Context:** M3 asks for several runs per project, each reproducible from its saved config; the step chain has one output per step, replaced atomically.

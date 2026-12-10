@@ -34,7 +34,11 @@ public enum SfMError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Sparse reconstruction with COLMAP: SIFT features, matching, then the global mapper.
+/// Sparse reconstruction with COLMAP: SIFT features, matching, then the incremental mapper.
+///
+/// The incremental mapper, not `global_mapper` (GLOMAP): rotation averaging flipped 80-100 truck
+/// cameras and folded IMG_2006 under exhaustive matching. The relaxed registration (15 inliers,
+/// ratio 0.15, 5 trials) keeps video in one model, where the defaults split IMG_2006 into three.
 ///
 /// Output: `images/<camera>/<frame>` (APFS clones of the selected frames, one folder and one
 /// COLMAP camera per `cameraFolder`), `database.db`, `sparse/<n>/`, `sfm.json` and `logs/`.
@@ -99,7 +103,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 2
+    public let version = 3
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -134,7 +138,9 @@ public struct SfMStep: PipelineStep {
                 colmap, arguments: [command, "--log_color", "0"] + arguments,
                 log: logs.appending(path: "\(command).log"), gracePeriod: Self.colmapGracePeriod
             ) { line in
-                if let (stage, fraction) = Self.progress(in: line) { progress(stage, fraction: fraction) }
+                if let (stage, fraction) = Self.progress(in: line, images: frames.count) {
+                    progress(stage, fraction: fraction)
+                }
             }
         }
 
@@ -164,14 +170,16 @@ public struct SfMStep: PipelineStep {
             progress("Verifying matches")
             try await colmapRun("geometric_verifier", ["--database_path", database])
         }
-        progress("Mapping")
-        try await colmapRun("global_mapper", [
+        progress("Mapping", fraction: 0)
+        try await colmapRun("mapper", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
             "--output_path", sparse.path(percentEncoded: false),
+            "--Mapper.abs_pose_min_num_inliers", "15", "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+            "--Mapper.max_reg_trials", "5",
         ])
 
         var models: [SfMReport.Model] = []
-        // One numbered folder per model; global_mapper also writes its options to project.ini.
+        // One numbered folder per model.
         for directory in try FileManager.default.contentsOfDirectory(
             at: sparse, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
         where try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
@@ -189,8 +197,9 @@ public struct SfMStep: PipelineStep {
             .write(to: output.appending(path: SfMReport.fileName))
     }
 
-    /// Progress from a line of COLMAP 4.2.1's log, e.g. `Processed file [12/250]`.
-    static func progress(in line: String) -> (stage: String, fraction: Double?)? {
+    /// Progress from a line of COLMAP 4.2.1's log, e.g. `Processed file [12/250]`. `images` is the
+    /// number of images given to COLMAP: the mapper's lines carry no total.
+    static func progress(in line: String, images: Int) -> (stage: String, fraction: Double?)? {
         func fraction(after marker: String) -> Double? {
             guard let range = line.range(of: marker),
                   let match = line[range.upperBound...].firstMatch(of: /\[(\d+)\/(\d+)/),
@@ -212,9 +221,10 @@ public struct SfMStep: PipelineStep {
            let batch = Double(match.1), let batches = Double(match.2), batches > 0 {
             return ("Verifying matches", (batch - 1) / batches)
         }
-        // Global mapper stages: "=== Running rotation averaging ===".
-        if let match = line.firstMatch(of: /=== Running (.+) ===/) {
-            return ("Mapping: \(match.1)", nil)
+        // "Registering image #99 (num_reg_frames=87)"; it restarts low if a model is discarded.
+        if images > 0, let match = line.firstMatch(of: /Registering image #\d+ \(num_reg_frames=(\d+)\)/),
+           let registered = Double(match.1) {
+            return ("Mapping", min(registered / Double(images), 1))
         }
         return nil
     }
