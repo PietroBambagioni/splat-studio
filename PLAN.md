@@ -117,7 +117,7 @@ Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 
 - *Integration* (validated in `spike/webview-host/`): a `WKURLSchemeHandler` serves the SuperSplat build and the project files under one origin (`studio://app/…` and `studio://app/project/…`): a second host would be cross-origin and WebKit blocks the fetch. The handler must support single `Range` requests and identify tasks with a per-request token, because SuperSplat probes with an aborted `Range: bytes=0-0` request and a new task can reuse the freed task's address. Files open through `?load=<url>&filename=<name>`; the app drives the editor through `window.editor` (layers, selection, history, viewport, `files.export`); exports arrive as downloads, captured with `WKDownloadDelegate` into the project. No fork of SuperSplat is needed. Use a non-persistent website data store unless SuperSplat preferences should survive restarts.
 - *Spike results* (3M-gaussian synthetic PLY, 710 MiB, SH degree 3, window 1512×872 pt at 2× scale, three consecutive runs): WebGPU available in the `WKWebView` (secure context, Apple adapter). Load in 2.9-3.0 s. 30 fps while orbiting at 3024×1744 px. Selecting splats with opacity < 0.1 (408,956) and deleting them, then exporting, gives a PLY of 2,591,044 gaussians, bit-exact on positions, SH, scales and rotations in the original coordinate frame (the 180° display rotation is not baked). Normals are dropped and opacity differs by at most 4×10⁻⁴ in logit.
-- *Open point:* 30 fps on a synthetic scene with heavy overlap is usable for editing but below the 60 fps a native renderer would target. Measure again on a real trained scene in M5.
+- *Open point:* 30 fps on a synthetic scene with heavy overlap is usable for editing but below the 60 fps a native renderer would target. Measure again on a real trained scene in M5. *Closed 2026-12-10:* the trained IMG_2006 scene (432,628 splats) orbits at 59-61 fps, WebKit's cap.
 
 **SfM.** COLMAP. RealityKit's `PhotogrammetrySession` returns poses and a sparse point cloud natively, but does not reliably expose camera intrinsics, so it is not enough for 3DGS.
 
@@ -195,16 +195,17 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 
 ### M5: editor integration (~1 week)
 
-- SuperSplat build bundled in the app, served by the scheme handler from the spike (same origin, `Range` support, per-request tokens).
-- Open a run's `.ply` in the editor; save edits back to `edits/<id>.ply` through `window.editor.files.export` and `WKDownloadDelegate`.
-- A/B comparison between runs as two layers in the editor.
-- Measure fps on a real trained scene (see the open point under decisions).
+- SuperSplat build bundled in the app, served by the scheme handler from the spike (same origin, `Range` support, per-request tokens). Done: `StudioEditor` target (`EditorSchemeHandler`, `EditorSession`); the app bundles `spike/tools/supersplat-v3.10.2/dist` as `Contents/Resources/dist` and shows SuperSplat in a third tab, Editor.
+- Open a run's `.ply` in the editor; save edits back to `edits/<id>.ply` through `window.editor.files.export` and `WKDownloadDelegate`. Done: the Editor tab lists each finished run's newest export and the saved edits; Save writes `edits/<id>.ply` and `edits/<id>.json` (source, splat count, date; `ProjectStore.saveEdit`). The app asks before a reload would discard unsaved edits.
+- A/B comparison between runs as two layers in the editor. Done: two selected files open as two layers (Save is disabled while comparing).
+- Measure fps on a real trained scene (see the open point under decisions). Done: IMG_2006 at 30k steps (432,628 splats) loads in 0.6-0.7 s and orbits at 59-61 fps in a 1280×800 window, WebKit's 60 fps cap.
 
-**Verify:**
+**Verify:** passed 2026-12-10, with `RealEditorCheck` (a real `WKWebView` running the SuperSplat build) and in the app.
 
-- Load then export with no edits keeps positions, SH, scales and rotations bit-exact.
-- An edit made through `window.editor` (select by property, delete) produces the expected splat count in the saved file.
-- Load and save survive five consecutive app restarts (the scheme-handler race showed up only on some runs).
+- Load then export with no edits keeps positions, SH, scales and rotations bit-exact. Passed, after pairing splats by position: SuperSplat writes them in another order. Opacity within 1.1×10⁻⁵ in logit.
+- An edit made through `window.editor` (select by property, delete) produces the expected splat count in the saved file. Passed.
+- Load and save survive five consecutive app restarts (the scheme-handler race showed up only on some runs). Passed: five fresh editor sessions in one process (`RealEditorCheck`), and five consecutive app launches that each opened the 7k IMG_2006 run and saved it (317,184 splats each time, about 4 s per launch).
+- Still to check by hand (needs clicks): the discard dialog, Open in Editor from a run's menu, a cancelled SuperSplat download.
 
 **Total:** ~7-9 weeks.
 
