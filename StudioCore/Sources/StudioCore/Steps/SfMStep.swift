@@ -1,0 +1,221 @@
+import Foundation
+import ImageIO
+
+/// Result of the SfM step, written to `colmap/sfm.json`.
+public struct SfMReport: Codable, Equatable, Sendable {
+    public static let fileName = "sfm.json"
+
+    public struct Model: Codable, Equatable, Sendable {
+        /// Relative to the step's output, e.g. `sparse/0`.
+        public var path: String
+        public var registeredImages: Int
+        public var points: Int
+        /// Pixels, as COLMAP's `model_analyzer` reports it.
+        public var meanReprojectionError: Double
+    }
+
+    /// Images given to COLMAP.
+    public var images: Int
+    /// Largest first. COLMAP 4.2 writes one model per connected part of the view graph.
+    public var models: [Model]
+}
+
+public enum SfMError: Error, Equatable, LocalizedError {
+    case missingFrameIndex
+    case invalidParameters
+    case noModel
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingFrameIndex: "The blur step's output has no frame index; run the blur step again."
+        case .invalidParameters: "The SfM parameters are out of range."
+        case .noModel: "COLMAP could not register the images into any model."
+        }
+    }
+}
+
+/// Sparse reconstruction with COLMAP: SIFT features, matching, then the global mapper.
+///
+/// Output: `images/<camera>/<frame>` (APFS clones of the selected frames, one folder and one
+/// COLMAP camera per `cameraFolder`), `database.db`, `sparse/<n>/`, `sfm.json` and `logs/`.
+public struct SfMStep: PipelineStep {
+    public enum Matcher: String, Codable, Sendable {
+        /// Sequential when any frame comes from a video, exhaustive when all are photos.
+        case automatic
+        /// Each frame against the next `overlap` frames and frames 2, 4, 8… further: for video.
+        case sequential
+        /// Every pair, matched on the GPU (`GPUMatcher`), then verified by COLMAP's
+        /// `geometric_verifier`. COLMAP's own CPU brute force took an hour for 250 frames.
+        case exhaustive
+    }
+
+    public struct Parameters: Codable, Equatable, Sendable {
+        public var matcher: Matcher
+        public var overlap: Int
+
+        public init(matcher: Matcher = .automatic, overlap: Int = 10) {
+            self.matcher = matcher
+            self.overlap = overlap
+        }
+    }
+
+    public static let imagesDirectory = "images"
+
+    /// COLMAP 4.2 takes the first SIGTERM as a request to stop at its next safe point and save
+    /// partial results (feature extraction ran on for 8 s). A cancelled step discards its output
+    /// anyway, so COLMAP gets SIGKILL soon after.
+    static let colmapGracePeriod: Duration = .milliseconds(500)
+
+    /// The matcher `requested` resolves to. Exhaustive matching on video found false loop
+    /// closures (see `DECISIONS.md`), so it is chosen automatically only when there is no
+    /// sequence to follow; mixed projects match sequentially.
+    static func matcher(_ requested: Matcher, for frames: [FrameIndex.Frame]) -> Matcher {
+        guard requested == .automatic else { return requested }
+        return frames.allSatisfy { $0.time == nil } ? .exhaustive : .sequential
+    }
+
+    /// The folder, and so the COLMAP camera, of a frame. Frames of a video share the video's
+    /// camera. Photos are grouped as COLMAP groups them by EXIF (make, model, focal length, size),
+    /// and photos without that metadata by size alone: they usually come from one export.
+    static func cameraFolder(of frame: FrameIndex.Frame, image: URL) throws -> String {
+        guard frame.time == nil else { return frame.source }
+        let properties = try Imaging.properties(of: image)
+        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { throw ImagingError.unreadableImage(path: image.path(percentEncoded: false)) }
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let trimmed = { (value: Any?) in
+            (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines.union(["\0"]))
+        }
+        let focal35 = (exif?[kCGImagePropertyExifFocalLenIn35mmFilm] as? Double).flatMap { $0 > 0 ? $0 : nil }
+        guard let make = trimmed(tiff?[kCGImagePropertyTIFFMake]), !make.isEmpty,
+              let model = trimmed(tiff?[kCGImagePropertyTIFFModel]), !model.isEmpty,
+              let focal = focal35 ?? exif?[kCGImagePropertyExifFocalLength] as? Double
+        else { return "Photos \(width)x\(height)" }
+        return "\(make) \(model) \(String(format: "%g", focal))mm \(width)x\(height)"
+            .replacing("/", with: "-").replacing(":", with: "-")
+    }
+    public static let sparseDirectory = "sparse"
+
+    public let id = StepID.sfm
+    public let version = 2
+    public var parameters: Parameters
+
+    public init(parameters: Parameters = .init()) {
+        self.parameters = parameters
+    }
+
+    @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
+        guard parameters.overlap > 0 else { throw SfMError.invalidParameters }
+        let indexURL = input.appending(path: FrameIndex.fileName)
+        guard FileManager.default.fileExists(atPath: indexURL.path(percentEncoded: false)) else {
+            throw SfMError.missingFrameIndex
+        }
+        let frames = try JSONDecoder().decode(FrameIndex.self, from: Data(contentsOf: indexURL)).frames
+        let colmap = try ToolRunner.locate("colmap")
+
+        // One folder per camera, so `single_camera_per_folder` gives each its own intrinsics.
+        let images = output.appending(path: Self.imagesDirectory)
+        for frame in frames {
+            let image = input.appending(path: BlurStep.imagesDirectory).appending(path: frame.name)
+            let folder = images.appending(path: try Self.cameraFolder(of: frame, image: image))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: image, to: folder.appending(path: frame.name))
+        }
+        let database = output.appending(path: "database.db").path(percentEncoded: false)
+        let sparse = output.appending(path: Self.sparseDirectory)
+        let logs = output.appending(path: "logs")
+        try FileManager.default.createDirectory(at: sparse, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: false)
+
+        func colmapRun(_ command: String, _ arguments: [String]) async throws {
+            try await ToolRunner.run(
+                colmap, arguments: [command, "--log_color", "0"] + arguments,
+                log: logs.appending(path: "\(command).log"), gracePeriod: Self.colmapGracePeriod
+            ) { line in
+                if let (stage, fraction) = Self.progress(in: line) { progress(stage, fraction: fraction) }
+            }
+        }
+
+        progress("Extracting features", fraction: 0)
+        try await colmapRun("feature_extractor", [
+            "--database_path", database, "--image_path", images.path(percentEncoded: false),
+            "--ImageReader.single_camera_per_folder", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL",
+            "--FeatureExtraction.use_gpu", "0",
+        ])
+        progress("Matching features", fraction: 0)
+        // COLMAP's GPU matcher needs CUDA. Its default CPU matcher goes through faiss, which aborts
+        // with Homebrew's faiss 1.16.1 (see PLAN.md); plain brute force avoids it.
+        let matching = ["--FeatureMatching.use_gpu", "0", "--SiftMatching.cpu_brute_force_matcher", "1"]
+        switch Self.matcher(parameters.matcher, for: frames) {
+        case .automatic, .sequential:
+            try await colmapRun(
+                "sequential_matcher",
+                ["--database_path", database, "--SequentialMatching.overlap", String(parameters.overlap)] + matching)
+        case .exhaustive:
+            do {  // The connection closes before COLMAP opens the database again.
+                let store = try ColmapDatabase(at: URL(filePath: database))
+                let pairs = try GPUMatcher().matchExhaustive(try store.descriptors()) {
+                    progress("Matching features", fraction: $0)
+                }
+                try store.writeMatches(pairs.map { ($0.a, $0.b, $0.matches) })
+            }
+            progress("Verifying matches")
+            try await colmapRun("geometric_verifier", ["--database_path", database])
+        }
+        progress("Mapping")
+        try await colmapRun("global_mapper", [
+            "--database_path", database, "--image_path", images.path(percentEncoded: false),
+            "--output_path", sparse.path(percentEncoded: false),
+        ])
+
+        var models: [SfMReport.Model] = []
+        // One numbered folder per model; global_mapper also writes its options to project.ini.
+        for directory in try FileManager.default.contentsOfDirectory(
+            at: sparse, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+        where try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+            let model = try ColmapModel.read(from: directory)
+            models.append(.init(
+                path: "\(Self.sparseDirectory)/\(directory.lastPathComponent)", registeredImages: model.images.count,
+                points: model.points.count, meanReprojectionError: model.meanReprojectionError))
+        }
+        guard !models.isEmpty else { throw SfMError.noModel }
+        models.sort { ($0.registeredImages, $1.path) > ($1.registeredImages, $0.path) }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(SfMReport(images: frames.count, models: models))
+            .write(to: output.appending(path: SfMReport.fileName))
+    }
+
+    /// Progress from a line of COLMAP 4.2.1's log, e.g. `Processed file [12/250]`.
+    static func progress(in line: String) -> (stage: String, fraction: Double?)? {
+        func fraction(after marker: String) -> Double? {
+            guard let range = line.range(of: marker),
+                  let match = line[range.upperBound...].firstMatch(of: /\[(\d+)\/(\d+)/),
+                  let done = Double(match.1), let total = Double(match.2), total > 0
+            else { return nil }
+            return done / total
+        }
+        if let value = fraction(after: "Processed file ") { return ("Extracting features", value) }
+        if let value = fraction(after: "Processing image ") { return ("Matching features", value) }
+        // Exhaustive matching: "Processing block [i/n, j/n]" (controllers/pairing.cc).
+        if line.contains("Processing block "),
+           let match = line.firstMatch(of: /Processing block \[(\d+)\/(\d+), (\d+)\/(\d+)\]/),
+           let row = Double(match.1), let rows = Double(match.2), let column = Double(match.3), let columns = Double(match.4),
+           rows > 0, columns > 0 {
+            return ("Matching features", ((row - 1) * columns + column) / (rows * columns))
+        }
+        // Geometric verification prints "Processing batch [i/n]" as each batch starts.
+        if let match = line.firstMatch(of: /Processing batch \[(\d+)\/(\d+)\]/),
+           let batch = Double(match.1), let batches = Double(match.2), batches > 0 {
+            return ("Verifying matches", (batch - 1) / batches)
+        }
+        // Global mapper stages: "=== Running rotation averaging ===".
+        if let match = line.firstMatch(of: /=== Running (.+) ===/) {
+            return ("Mapping: \(match.1)", nil)
+        }
+        return nil
+    }
+}
