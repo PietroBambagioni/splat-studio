@@ -60,6 +60,13 @@ public final class PreviewRenderer {
         snapshot = id
     }
 
+    /// Shows no splats, only the sparse model. Calls must not overlap with `showSnapshot`.
+    public func removeSnapshot() async {
+        guard let snapshot else { return }
+        self.snapshot = nil
+        await splats.removeChunk(snapshot)
+    }
+
     /// Enables `id` and removes `previous` with no frame drawn in between.
     @concurrent private nonisolated static func swap(in splats: SplatRenderer, enable id: ChunkID,
                                                      remove previous: ChunkID?) async {
@@ -76,8 +83,11 @@ public final class PreviewRenderer {
         lines = geometry.flatMap { makeBuffer($0.lines) }
     }
 
-    /// Encodes the frame seen by `camera` into `texture`, which has `colorFormat`.
-    public func encode(camera: PreviewCamera, to texture: MTLTexture, commandBuffer: MTLCommandBuffer) throws {
+    /// Encodes the frame seen by `camera` into `texture`, which has `colorFormat`. Returns false
+    /// when MetalSplatter skipped the splats (busy with a snapshot change, or no sort ready in
+    /// 0.1 s): the frame lacks them and should not be shown.
+    @discardableResult
+    public func encode(camera: PreviewCamera, to texture: MTLTexture, commandBuffer: MTLCommandBuffer) throws -> Bool {
         let size = SIMD2(texture.width, texture.height)
         let projection = camera.projectionMatrix(aspect: Float(size.x) / Float(size.y))
         let viewport = MTLViewport(originX: 0, originY: 0, width: Double(size.x), height: Double(size.y), znear: 0, zfar: 1)
@@ -91,7 +101,7 @@ public final class PreviewRenderer {
         pass.colorAttachments[0].loadAction = drewSplats ? .load : .clear
         pass.colorAttachments[0].clearColor = Self.background
         pass.colorAttachments[0].storeAction = .store
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var uniforms = OverlayUniforms(viewProjection: projection * camera.viewMatrix, pointSize: pointSize)
         encoder.setRenderPipelineState(overlay)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OverlayUniforms>.stride, index: 1)
@@ -104,6 +114,7 @@ public final class PreviewRenderer {
             encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: points.count)
         }
         encoder.endEncoding()
+        return snapshot == nil || drewSplats
     }
 
     private func makeBuffer(_ vertices: [SparseOverlay.Vertex]) -> (buffer: MTLBuffer, count: Int)? {

@@ -68,6 +68,13 @@ struct PreviewRendererTests {
         try compare(render(renderer), golden: "two-splats")
     }
 
+    @Test func removingTheSnapshotLeavesTheOverlay() async throws {
+        let renderer = try await makeRenderer()
+        renderer.showSparseModel(Self.model)
+        await renderer.removeSnapshot()
+        try compare(render(renderer), golden: "points-cameras")
+    }
+
     private func makeRenderer() async throws -> PreviewRenderer {
         let renderer = try PreviewRenderer(device: device)
         let url = FileManager.default.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).ply")
@@ -85,7 +92,7 @@ struct PreviewRendererTests {
         descriptor.storageMode = .shared
         let texture = try #require(device.makeTexture(descriptor: descriptor))
         let commandBuffer = try #require(device.makeCommandQueue()?.makeCommandBuffer())
-        try renderer.encode(camera: Self.camera, to: texture, commandBuffer: commandBuffer)
+        #expect(try renderer.encode(camera: Self.camera, to: texture, commandBuffer: commandBuffer))
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
 

@@ -35,6 +35,17 @@ public struct TrainingRun: Codable, Equatable, Sendable {
     /// the run was trained on an older dataset.
     public var dataset: String
     public var evaluations: [Brush.Evaluation]
+
+    /// The `export_<step>.ply` snapshots in a run folder, by step. Brush pads the step with zeros
+    /// to the width of the step count.
+    public static func exports(in folder: URL) throws -> [(step: Int, url: URL)] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
+            .compactMap { name -> (step: Int, url: URL)? in
+                guard let match = name.wholeMatch(of: /export_(\d+)\.ply/), let step = Int(match.1) else { return nil }
+                return (step, folder.appending(path: name))
+            }
+            .sorted { $0.step < $1.step }
+    }
 }
 
 extension ProjectStore {

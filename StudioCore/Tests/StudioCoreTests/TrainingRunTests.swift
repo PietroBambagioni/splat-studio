@@ -69,6 +69,18 @@ struct TrainingRunTests {
         #expect(await store.manifest == manifest)
     }
 
+    @Test func exportsAreListedByStep() throws {
+        let sandbox = try Sandbox()
+        let names = ["export_10000.ply", "export_05000.ply", "export_30000.ply", "export_x.ply", "export_5.ply.part",
+                     Brush.logName, TrainingRun.fileName]
+        for name in names { try write("", to: sandbox.folder.appending(path: name)) }
+
+        let exports = try TrainingRun.exports(in: sandbox.folder)
+
+        #expect(exports.map(\.step) == [5_000, 10_000, 30_000])
+        #expect(exports.map(\.url.lastPathComponent) == ["export_05000.ply", "export_10000.ply", "export_30000.ply"])
+    }
+
     @Test func runsAreListedNewestFirstWithDistinctFolders() async throws {
         let sandbox = try Sandbox()
         let store = try await projectWithDataset(sandbox)
