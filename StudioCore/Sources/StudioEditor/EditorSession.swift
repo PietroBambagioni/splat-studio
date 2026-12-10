@@ -36,7 +36,17 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
     private let handler: EditorSchemeHandler
     private let project: URL
     private var navigation: CheckedContinuation<Void, any Error>?
-    private var download: (destination: URL, finished: CheckedContinuation<Void, any Error>)?
+    /// The export `exportPLY` waits for, and its download once it starts.
+    private var export: (destination: URL, finished: CheckedContinuation<Void, any Error>, download: WKDownload?)?
+    /// Downloads SuperSplat started on its own, with where they are written.
+    private var otherDownloads: [ObjectIdentifier: URL] = [:]
+
+    /// For downloads SuperSplat starts on its own (its File menu): gets the suggested file name and
+    /// returns where to write the file, or nil to cancel. A file already there is replaced. Without
+    /// it those downloads are cancelled.
+    public var chooseDestination: ((String) async -> URL?)?
+    /// How each of those downloads ended: where it was written, and the error if it failed.
+    public var downloadEnded: ((URL, (any Error)?) -> Void)?
 
     /// Serves the SuperSplat build in `superSplat` and the files of `project`.
     public init(superSplat: URL, project: URL) {
@@ -113,9 +123,9 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
 
     /// Writes layer `id`, without its deleted splats, as a binary PLY at `destination`.
     public func exportPLY(layer id: Int, to destination: URL) async throws {
-        guard download == nil else { throw EditorError.busy }
+        guard export == nil else { throw EditorError.busy }
         try await withCheckedThrowingContinuation { (finished: CheckedContinuation<Void, any Error>) in
-            download = (destination, finished)
+            export = (destination, finished, nil)
             Task {
                 do {
                     // The export triggers a download, handled by the delegate methods below.
@@ -123,7 +133,7 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
                         "await window.editor.files.export({ format: 'ply', scope: 'layer', layer: id, filename })",
                         arguments: ["id": id, "filename": destination.lastPathComponent])
                 } catch {
-                    finishDownload(.failure(error))
+                    finishExport(.failure(error))
                 }
             }
         }
@@ -135,9 +145,17 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
         try await webView.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
     }
 
-    private func finishDownload(_ result: Result<Void, any Error>) {
-        download?.finished.resume(with: result)
-        download = nil
+    private func finishExport(_ result: Result<Void, any Error>) {
+        export?.finished.resume(with: result)
+        export = nil
+    }
+
+    private func downloadStopped(_ download: WKDownload, error: (any Error)?) {
+        if let export, download === export.download {
+            finishExport(error.map { .failure($0) } ?? .success(()))
+        } else if let destination = otherDownloads.removeValue(forKey: ObjectIdentifier(download)) {
+            downloadEnded?(destination, error)
+        }
     }
 
     // MARK: - WKNavigationDelegate
@@ -186,16 +204,23 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
     public func download(
         _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
     ) async -> URL? {
-        guard let destination = self.download?.destination else { return nil }
+        // While `exportPLY` waits, the first download is its export.
+        if let export, export.download == nil {
+            self.export?.download = download
+            try? FileManager.default.removeItem(at: export.destination)
+            return export.destination
+        }
+        guard let destination = await chooseDestination?(suggestedFilename) else { return nil }
         try? FileManager.default.removeItem(at: destination)
+        otherDownloads[ObjectIdentifier(download)] = destination
         return destination
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
-        finishDownload(.success(()))
+        downloadStopped(download, error: nil)
     }
 
     public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        finishDownload(.failure(error))
+        downloadStopped(download, error: error)
     }
 }

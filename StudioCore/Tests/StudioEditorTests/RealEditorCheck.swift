@@ -85,6 +85,39 @@ struct RealEditorCheck {
         }
     }
 
+    /// SuperSplat's File menu ends in a download the app did not ask for: it goes where
+    /// `chooseDestination` says, replacing a file already there.
+    @Test func aDownloadSuperSplatStartsGoesWhereTheAppChooses() async throws {
+        let project = try makeProject()
+        defer { try? FileManager.default.removeItem(at: project) }
+        let count = try PLYColumns(url: project.appending(path: "scene.ply")).count
+        let destination = project.appending(path: "chosen.ply")
+        try Data("old".utf8).write(to: destination)
+
+        let (suggested, ended) = try await withSession(project: project) { session in
+            let layer = try #require(try await session.open([EditorFile(path: "scene.ply", name: "scene.ply")]).first)
+            var suggested: String?
+            session.chooseDestination = { name in
+                suggested = name
+                return destination
+            }
+            let ended = await withCheckedContinuation { (continuation: CheckedContinuation<(URL, String?), Never>) in
+                session.downloadEnded = { url, error in continuation.resume(returning: (url, error.map { "\($0)" })) }
+                Task {
+                    _ = try await session.call(
+                        "await window.editor.files.export({ format: 'ply', scope: 'layer', layer: id, filename: 'menu.ply' })",
+                        arguments: ["id": layer.id])
+                }
+            }
+            return (suggested, ended)
+        }
+
+        #expect(suggested == "menu.ply")
+        #expect(ended.0 == destination)
+        #expect(ended.1 == nil)
+        #expect(try PLYColumns(url: destination).count == count)
+    }
+
     /// The scheme handler's task race showed up only on some runs of the spike.
     @Test func loadAndExportSurviveFiveFreshSessions() async throws {
         let project = try makeProject()
