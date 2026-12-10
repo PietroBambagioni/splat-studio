@@ -72,9 +72,12 @@ enum ToolRunner {
         process.standardOutput = writing
         process.standardError = writing
         let (exits, exitContinuation) = AsyncStream<(Process.TerminationReason, Int32)>.makeStream()
+        // Tells the reader of a terminal that the tool has exited (see below).
+        let exited = terminal ? Pipe() : nil
         process.terminationHandler = {
             exitContinuation.yield(($0.terminationReason, $0.terminationStatus))
             exitContinuation.finish()
+            try? exited?.fileHandleForWriting.write(contentsOf: Data([1]))
         }
         do {
             try process.run()
@@ -82,12 +85,16 @@ enum ToolRunner {
             try? writing.close()
             throw error
         }
-        // Our copy of the write end would keep the read end from ever reaching EOF.
-        try? writing.close()
+        // Our copy of a pipe's write end would keep the read end from ever reaching EOF. A
+        // terminal's secondary stays open until the tool has exited and its output is read:
+        // macOS discards unread output when the last holder closes it.
+        if !terminal { try? writing.close() }
         let group = process.processIdentifier
 
         let (tail, exit) = await withTaskCancellationHandler {
-            let tail = await readLines(from: reading, to: logHandle, terminal: terminal, onLine: onLine)
+            let tail = await readLines(
+                from: reading, exited: exited?.fileHandleForReading, to: logHandle, terminal: terminal, onLine: onLine)
+            try? writing.close()
             var exit: (Process.TerminationReason, Int32)?
             for await value in exits { exit = value }
             return (tail, exit)
@@ -122,10 +129,12 @@ enum ToolRunner {
     nonisolated(unsafe) private static let escapes = /\u{1B}(\[[0-?]*[ -\/]*[@-~]|[78=>])/
     nonisolated(unsafe) private static let spaces = /\ {2,}/
 
-    /// Reads until EOF on a dedicated thread: blocking reads must stay off the Swift concurrency
-    /// pool. Returns the last `outputTailLength` lines.
+    /// Reads until EOF, or with `exited` until it becomes readable and the output is drained, on a
+    /// dedicated thread: blocking calls must stay off the Swift concurrency pool. Returns the last
+    /// `outputTailLength` lines.
     private static func readLines(
-        from handle: FileHandle, to log: FileHandle, terminal: Bool, onLine: @escaping @Sendable (String) -> Void
+        from handle: FileHandle, exited: FileHandle?, to log: FileHandle, terminal: Bool,
+        onLine: @escaping @Sendable (String) -> Void
     ) async -> [String] {
         await withCheckedContinuation { continuation in
             DispatchQueue(label: "ToolRunner.output").async {
@@ -149,10 +158,18 @@ enum ToolRunner {
                 // read(2) returns what is available; FileHandle.read(upToCount:) would wait for the
                 // full count or EOF, delivering progress lines only when the tool exits.
                 var buffer = [UInt8](repeating: 0, count: 1 << 16)
+                var descriptors = [pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)]
+                if let exited { descriptors.append(pollfd(fd: exited.fileDescriptor, events: Int16(POLLIN), revents: 0)) }
+                var hasExited = false
                 while true {
+                    // Once the tool has exited, take what is left without waiting.
+                    let ready = poll(&descriptors, nfds_t(hasExited ? 1 : descriptors.count), hasExited ? 0 : -1)
+                    if ready < 0, errno == EINTR { continue }
+                    guard ready > 0 else { break }
+                    if !hasExited, descriptors.count > 1, descriptors[1].revents != 0 { hasExited = true }
+                    guard descriptors[0].revents != 0 else { continue }
                     let count = buffer.withUnsafeMutableBytes { read(handle.fileDescriptor, $0.baseAddress, $0.count) }
                     if count < 0, errno == EINTR { continue }
-                    // A terminal reports EIO instead of EOF once the tool has closed it.
                     guard count > 0 else { break }
                     let chunk = Data(buffer[0..<count])
                     if !terminal { try? log.write(contentsOf: chunk) }

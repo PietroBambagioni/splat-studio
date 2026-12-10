@@ -46,6 +46,19 @@ struct ToolRunnerTests {
         }
     }
 
+    @Test func terminalModeKeepsTheOutputOfToolsThatExitAtOnce() async throws {
+        // macOS discards a terminal's unread output when its last holder closes it, so a tool
+        // that exits before the reader starts must still be heard (lost under load before).
+        let sandbox = try Sandbox()
+        for _ in 0..<100 {
+            let lines = Lines()
+            try await ToolRunner.run(
+                shell, arguments: ["-c", "printf 'first\\nlast\\n'"], log: sandbox.folder.appending(path: "tool.log"),
+                terminal: true, onLine: lines.append)
+            #expect(lines.all == ["first", "last"])
+        }
+    }
+
     @Test func terminalModeSplitsRedrawsAndStripsEscapes() async throws {
         let sandbox = try Sandbox()
         let log = sandbox.folder.appending(path: "tool.log")
