@@ -75,6 +75,19 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
             try await Task.sleep(for: .milliseconds(100))
         }
         // Not `viewport.ready()`: it waits for a frame, and WebKit draws none while the view is hidden.
+        // SuperSplat's own dirty flag also counts selections, and `documentChanged` counts showing
+        // and hiding layers: what is left are changes to the splats.
+        try await call("""
+            const editor = window.editor;
+            const visibility = () => editor.layers.list().map((l) => l.visible).join();
+            let shown = visibility();
+            window.studioUnsaved = false;
+            editor.on('documentChanged', () => {
+              const now = visibility();
+              if (now === shown) window.studioUnsaved = true;
+              shown = now;
+            });
+            """)
         return try await layers()
     }
 
@@ -88,9 +101,14 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
         return try JSONDecoder().decode([EditorLayer].self, from: Data(json.utf8))
     }
 
-    /// Whether there are edits to undo, the ones a reload would lose.
-    public func hasEdits() async throws -> Bool {
-        try await call("return window.editor ? window.editor.history.canUndo() : false") as? Bool ?? false
+    /// Whether the splats changed since `open` or `markSaved`: what a reload would lose.
+    public func hasUnsavedEdits() async throws -> Bool {
+        try await call("return window.studioUnsaved === true") as? Bool ?? false
+    }
+
+    /// Call once an export holds the current state.
+    public func markSaved() async throws {
+        try await call("window.studioUnsaved = false")
     }
 
     /// Writes layer `id`, without its deleted splats, as a binary PLY at `destination`.

@@ -53,7 +53,6 @@ struct RealEditorCheck {
             try await session.call(
                 "await window.editor.selection.byProperty(id, 'opacity', 0, 0.1); await window.editor.selection.delete(id);",
                 arguments: ["id": layer.id])
-            #expect(try await session.hasEdits())
             let url = project.appending(path: "export.ply")
             try await session.exportPLY(layer: layer.id, to: url)
             return try PLYColumns(url: url)
@@ -61,6 +60,29 @@ struct RealEditorCheck {
 
         #expect(translucent > 0)
         #expect(exported.count == source.count - translucent)
+    }
+
+    /// Selecting and showing or hiding layers (all an A/B comparison does) leave nothing to save.
+    @Test func onlyChangesToTheSplatsAreUnsavedEdits() async throws {
+        let project = try makeProject()
+        defer { try? FileManager.default.removeItem(at: project) }
+
+        try await withSession(project: project) { session in
+            let layer = try #require(try await session.open([EditorFile(path: "scene.ply", name: "scene.ply")]).first)
+            #expect(try await !session.hasUnsavedEdits())
+            try await session.call(
+                """
+                await window.editor.selection.byProperty(id, 'opacity', 0, 0.1);
+                window.editor.layers.setVisible(id, false);
+                window.editor.layers.setVisible(id, true);
+                """,
+                arguments: ["id": layer.id])
+            #expect(try await !session.hasUnsavedEdits())
+            try await session.call("await window.editor.selection.delete(id);", arguments: ["id": layer.id])
+            #expect(try await session.hasUnsavedEdits())
+            try await session.markSaved()
+            #expect(try await !session.hasUnsavedEdits())
+        }
     }
 
     /// The scheme handler's task race showed up only on some runs of the spike.
