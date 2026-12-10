@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: Snapshots are size-checked before SplatIO parses them
+**Status:** decided
+**Context:** Brush writes `export_<step>.ply` in place (`tokio::fs::write` in `export_checkpoint`, `brush-process/src/train_stream.rs`), so the live preview can open a snapshot half written. A test with a truncated PLY never returned: in SplatIO at 464eb37, `SplatPLYSceneReader.read()` iterates PLYIO's element stream inside a `Task` with no `catch`, so PLYIO's `unexpectedEndOfFile` is dropped and the output stream is never finished; `readAll()` waits forever.
+**Decision:** `Snapshot.load` reads the file into memory, computes the size its header announces (header length plus, per element, count × property widths; binary little-endian with fixed-size properties only, as Brush writes) and throws `SnapshotError.unexpectedSize` unless the file matches, before handing the bytes to `SplatPLYSceneReader(data)`. Parsing the bytes already read means the file cannot change under the parser. On a real export (IMG_2006, 272 413 splats, SH 3) the formula gives 64 291 084 bytes, the file's size. The snapshot tests have a one-minute limit, so a regression fails instead of hanging.
+**Alternatives:** waiting for the file size to stop changing (a timing guess); loading only the export before the newest (the preview one interval late); patching MetalSplatter (a fork to maintain). Reporting the bug upstream is outward-facing and left to Pietro.
+**Sources:** MetalSplatter 464eb37, `SplatIO/Sources/SplatPLYSceneReader.swift` (`read()`), `PLYIO/Sources/PLYReader.swift` (`processBinaryBody`).
+
 ## 2026-12-10: The preview draws points and cameras over the splats, with no depth buffer
 **Status:** decided
 **Context:** the offscreen renderer of M4 step 2 draws a snapshot with MetalSplatter, then the sparse points and the SfM camera frusta, and is checked against golden images.
