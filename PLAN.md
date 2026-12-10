@@ -185,10 +185,13 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 
 ### M4: preview (~1 week)
 
-- MetalSplatter view for the live training preview and for trained runs, with orbit navigation.
-- Sparse point cloud and SfM camera frusta; jump to the view of an SfM camera.
+- MetalSplatter view for the live training preview and for trained runs, with orbit navigation. Done: `StudioPreview` target (MetalSplatter pinned at 464eb37). The Training tab shows the selected run, or the newest one, so a run shows while it trains: its newest `export_<step>.ply`, checked every 2 s. Brush exports every 1000 steps; superseded snapshots are deleted except every 5000th and the last. Frames are drawn on demand. Drag orbits, ⌥-drag or right-drag pans, scroll or pinch zooms (checked by Pietro on 2026-12-10).
+- Sparse point cloud and SfM camera frusta; jump to the view of an SfM camera. Done: points and frusta of `dataset/sparse/0` drawn over the splats, each can be hidden; the view starts at the first SfM image and steps through the others.
 
 **Verify:** preview updates while training without slowing it by more than ~10%; golden-image tests with tolerance.
+
+- Golden images: passed 2026-12-10, five 128×128 renders (splats, overlay, both, a snapshot swap, a removed snapshot), at most 16 pixels off by more than 8 levels.
+- Slowdown: pending. A first 7k run of IMG_2006 with the live preview took 235 s against 172-177 s in M3, but with a CrossOver game using the GPU; to repeat with the machine free.
 
 ### M5: editor integration (~1 week)
 
