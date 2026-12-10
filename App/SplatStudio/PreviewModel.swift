@@ -83,8 +83,8 @@ final class PreviewModel {
     }
 
     /// Shows the newest snapshot in the run `folder`, unless it is already on screen, or no splats
-    /// if the run has none yet. While the run trains, a snapshot Brush is still writing fails to
-    /// load and is tried again on the next call.
+    /// if the run has none yet. While the run trains, a snapshot that fails to load (half written,
+    /// or deleted by pruning) is tried again on the next call.
     func showNewestSnapshot(of folder: URL, isTraining: Bool) async {
         let previous = loading
         let task = Task {
@@ -112,7 +112,8 @@ final class PreviewModel {
             snapshot = (folder, newest.step, chunk.splatCount)
             errorMessage = nil
             draw()
-        } catch SnapshotError.unexpectedSize where isTraining {
+        } catch where isTraining {
+            // Brush may still be writing the snapshot, or pruning may have deleted it: next time.
         } catch {
             errorMessage = "Cannot show the snapshot: \(error.localizedDescription)"
         }

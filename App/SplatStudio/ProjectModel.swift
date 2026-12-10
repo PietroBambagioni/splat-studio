@@ -43,7 +43,7 @@ final class ProjectModel {
     private(set) var runStartedAt: Date?
     private var runTask: Task<Void, Never>?
     /// Settings of the next training run. They start as those of the newest run, so a new run
-    /// repeats it (seed included) unless changed.
+    /// repeats it (seed included) unless changed; only the export interval is the current default.
     var trainingParameters = Brush.Parameters()
     /// Runs in `runs/`, newest first.
     private(set) var runs: [RunEntry] = []
@@ -65,7 +65,11 @@ final class ProjectModel {
         overrides = (Self.decode(manifest.steps[.blur]?.parameters) as BlurStep.Parameters?)?.overrides ?? [:]
         sfmParameters = Self.decode(manifest.steps[.sfm]?.parameters) ?? .init()
         loadOutputs()
-        if let newest = runs.first { trainingParameters = newest.run.parameters }
+        if let newest = runs.first {
+            trainingParameters = newest.run.parameters
+            // How often Brush exports is the live preview's cadence, not a training setting.
+            trainingParameters.exportEvery = Brush.Parameters().exportEvery
+        }
     }
 
     var isRunning: Bool { runTask != nil }

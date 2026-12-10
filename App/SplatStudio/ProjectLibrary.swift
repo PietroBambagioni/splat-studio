@@ -16,15 +16,19 @@ final class ProjectLibrary {
         recents = (UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []).map(Self.normalized)
         #if DEBUG
         // For automated screenshots without clicks:
-        // `SplatStudio -openProject /path/to/project [-runThrough sfm | -train YES]`.
+        // `SplatStudio -openProject /path/to/project [-runThrough sfm | -train YES [-trainSteps 7000]]`.
         if let path = UserDefaults.standard.string(forKey: "openProject") {
             let url = Self.normalized(path)
             let last = UserDefaults.standard.string(forKey: "runThrough").flatMap(StepID.init(rawValue:))
             let train = UserDefaults.standard.bool(forKey: "train")
+            let steps = UserDefaults.standard.integer(forKey: "trainSteps")
             Task {
                 await load(url) { try ProjectStore.open(at: url) }
                 if let last { current?.run(through: last) }
-                if train { current?.train() }
+                if train {
+                    if steps > 0 { current?.trainingParameters.iterations = steps }
+                    current?.train()
+                }
             }
         }
         #endif

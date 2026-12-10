@@ -39,7 +39,8 @@ Format, newest first:
 ## 2026-12-10: Brush exports every 1000 steps, intermediate snapshots are pruned
 **Status:** approved by Pietro, provided training slows by at most ~10% (M4 "Verify")
 **Context:** the live preview shows Brush's PLY snapshots. With one every 5000 steps it would change every ~3 min on IMG_2006; late snapshots are ~100 MB, so exporting more often and keeping everything would fill the disk (30 snapshots, ~2.5 GB per 30k run).
-**Decision:** export every 1000 steps; once a newer snapshot exists, delete the previous one unless its step is a multiple of 5000 or the last one, so `runs/` keeps what it keeps today.
+**Decision:** export every 1000 steps; once a newer snapshot exists, delete the previous one unless its step is a multiple of 5000 or the last one, so `runs/` keeps what it keeps today. `ProjectStore.train` prunes every 10 s while Brush runs and once more when it ends, whatever the outcome. The app takes the next run's settings from the newest run but resets the export interval to the default, since it sets the preview's cadence and not the training.
+**Measured:** pending. A first 7k run of IMG_2006 with the live preview took 235 s against 172-177 s in M3 (+34%), but the slowdown was spread evenly over the run, before the first export too (4 s instead of 3 s per 200 steps from step 400), while a game under CrossOver used ~117% CPU and the GPU. The app itself was idle (0.5% CPU) once the run ended. To repeat with the machine free.
 **Alternatives:** every 5000 steps as in M3 (no change, a preview update every few minutes).
 
 ## 2026-12-10: The preview uses MetalSplatter at 464eb37, in a StudioPreview target
