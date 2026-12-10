@@ -193,6 +193,8 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 - Golden images: passed 2026-12-10, five 128×128 renders (splats, overlay, both, a snapshot swap, a removed snapshot), at most 16 pixels off by more than 8 levels.
 - Slowdown: passed 2026-12-10. Two 7k runs of IMG_2006 with the live preview took 176 s and 173 s, against 172-177 s in M3 without it; PSNR unchanged (35.3-35.4 dB). An earlier 235 s run was slowed by a game using the GPU.
 
+M4 accepted by Pietro on 2026-12-10.
+
 ### M5: editor integration (~1 week)
 
 - SuperSplat build bundled in the app, served by the scheme handler from the spike (same origin, `Range` support, per-request tokens). Done: `StudioEditor` target (`EditorSchemeHandler`, `EditorSession`); the app bundles `spike/tools/supersplat-v3.10.2/dist` as `Contents/Resources/dist` and shows SuperSplat in a third tab, Editor.
@@ -206,6 +208,8 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 - An edit made through `window.editor` (select by property, delete) produces the expected splat count in the saved file. Passed.
 - Load and save survive five consecutive app restarts (the scheme-handler race showed up only on some runs). Passed: five fresh editor sessions in one process (`RealEditorCheck`), and five consecutive app launches that each opened the 7k IMG_2006 run and saved it (317,184 splats each time, about 4 s per launch).
 - By hand, checked by Pietro on 2026-12-10: the discard dialog, Open in Editor from a run's menu, and exports from SuperSplat's File menu through a save panel.
+
+M5 accepted by Pietro on 2026-12-10; M4 and M5 merged into `main`.
 
 **Total:** ~7-9 weeks.
 
