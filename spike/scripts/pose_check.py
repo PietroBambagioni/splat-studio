@@ -72,11 +72,16 @@ def main() -> int:
     best: NDArray[np.bool_] | None = None
     for _ in range(2000):
         pick = rng.choice(len(names), 3, replace=False)
-        scale, r, mm, mr = similarity(cm[pick], cr[pick])
-        inliers = np.linalg.norm(scale * (cm - mm) @ r.T + mr - cr, axis=1) < 0.05 * radius
+        with np.errstate(divide="ignore", invalid="ignore"):  # coincident centers: NaN, no inliers
+            scale, r, mm, mr = similarity(cm[pick], cr[pick])
+            inliers = np.linalg.norm(scale * (cm - mm) @ r.T + mr - cr, axis=1) < 0.05 * radius
         if best is None or inliers.sum() > best.sum():
             best = inliers
     assert best is not None
+    if best.sum() < 3:  # a degenerate model: no similarity fits
+        print(f"{len(reference)} reference images, {len(names)} in the model; no similarity fits 3 cameras")
+        print(f"within 5 deg and 5% of the radius: 0 of {len(reference)} (0.0%)")
+        return 1
     scale, r, mm, mr = similarity(cm[best], cr[best])
 
     distance = np.linalg.norm(scale * (cm - mm) @ r.T + mr - cr, axis=1) / radius
