@@ -205,7 +205,7 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 - Load then export with no edits keeps positions, SH, scales and rotations bit-exact. Passed, after pairing splats by position: SuperSplat writes them in another order. Opacity within 1.1×10⁻⁵ in logit.
 - An edit made through `window.editor` (select by property, delete) produces the expected splat count in the saved file. Passed.
 - Load and save survive five consecutive app restarts (the scheme-handler race showed up only on some runs). Passed: five fresh editor sessions in one process (`RealEditorCheck`), and five consecutive app launches that each opened the 7k IMG_2006 run and saved it (317,184 splats each time, about 4 s per launch).
-- By hand: the discard dialog and Open in Editor from a run's menu checked by Pietro on 2026-12-10. Exports from SuperSplat's File menu now open a save panel; still to try.
+- By hand, checked by Pietro on 2026-12-10: the discard dialog, Open in Editor from a run's menu, and exports from SuperSplat's File menu through a save panel.
 
 **Total:** ~7-9 weeks.
 
