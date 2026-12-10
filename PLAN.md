@@ -191,7 +191,7 @@ M3 accepted by Pietro on 2026-12-10; M1 to M3 merged into `main`.
 **Verify:** preview updates while training without slowing it by more than ~10%; golden-image tests with tolerance.
 
 - Golden images: passed 2026-12-10, five 128×128 renders (splats, overlay, both, a snapshot swap, a removed snapshot), at most 16 pixels off by more than 8 levels.
-- Slowdown: pending. A first 7k run of IMG_2006 with the live preview took 235 s against 172-177 s in M3, but with a CrossOver game using the GPU; to repeat with the machine free.
+- Slowdown: passed 2026-12-10. Two 7k runs of IMG_2006 with the live preview took 176 s and 173 s, against 172-177 s in M3 without it; PSNR unchanged (35.3-35.4 dB). An earlier 235 s run was slowed by a game using the GPU.
 
 ### M5: editor integration (~1 week)
 
