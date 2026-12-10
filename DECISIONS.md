@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: A rerun of a saved run must score within 0.25 dB
+**Status:** approved by Pietro (was P6: measure at 30k steps and set the tolerance from the spread)
+**Context:** M3 asks that every run be reproducible from its saved config. `run.json` keeps every Brush argument (seed included), the trainer's hash and the dataset fingerprint, and a rerun applies them exactly, but Brush on Metal is not deterministic: identical runs give different splats (the final PLYs differ byte for byte). Three 7k-step runs of IMG_2006 with the same `run.json` settings (seed 42, every 8th image held out) scored 35.42, 35.11 and 35.25 dB, so the 0.1 dB first asked by `RealTrainingReproCheck`, taken from the 0.025 dB between two truck seeds in M0, failed.
+**Decision:** the check runs at the default 30k steps: one run, then two more from the first one's `run.json`, all with the same settings, trainer and dataset, and a PSNR spread of at most 0.25 dB. Three 30k runs of IMG_2006 (`video/m3_app_2006`, 18 min each) scored 37.27, 37.23 and 37.34 dB, SSIM 0.9618-0.9620: a spread of 0.11 dB, standard deviation 0.06 dB. 0.25 dB is about twice that spread: three new runs exceed it in roughly 1-3% of cases, and it stays far below the differences that matter here (7k against 30k steps is 2 dB, exhaustive against sequential matching was 4.7 dB). The tolerance comes from the same three runs that pass it; an independent rerun of the check takes 55 min.
+**Alternatives:** keeping 7k steps with 0.5 dB (three samples taken while Brush is still densifying); checking only that the settings, trainer and dataset are the same, without the score; making Brush deterministic, which means patching its GPU kernels.
+**Sources:** `video/m3_repro_check.log` (7k), `video/m3_repro_check_30k.log` (30k), `run.json` of each run in `video/m3_app_2006/runs/`.
+
 ## 2026-12-10: Training in the app
 **Status:** decided; the scoring switch approved by Pietro
 **Context:** M3 asks for few exposed parameters (iterations, SH degree), live progress, cancellation and several runs per project. Without held-out views Brush reports no score, so runs could only be compared by eye.
