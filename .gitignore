@@ -21,3 +21,6 @@ spike/target/
 *.MOV
 *.mov
 *.mp4
+
+# Captures and the projects made from them for manual tests
+video/

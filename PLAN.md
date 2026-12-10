@@ -32,7 +32,7 @@ Verified on 2026-12-09:
 
 - Code is written in VS Code with the official Swift extension (SourceKit-LSP, LLDB).
 - `StudioCore` is a SwiftPM package: `swift build` / `swift test` from the terminal, no Xcode needed.
-- The app target lives in an Xcode project created once. It uses synchronized folders, so files added from VS Code are picked up without editing the `.pbxproj`. Build and run with `xcodebuild`.
+- The app target lives in `App/SplatStudio.xcodeproj`, written once by hand (format 77, one synchronized folder `App/SplatStudio/`, local package `../StudioCore`), so files added from VS Code are picked up without editing the `.pbxproj`. Build with `xcodebuild -project App/SplatStudio.xcodeproj -scheme SplatStudio -derivedDataPath App/.build build`; the app is `App/.build/Build/Products/Debug/SplatStudio.app`. If the project file ever needs regenerating, XcodeGen ≥ 2.49 supports synchronized folders (`syncedFolder`).
 - Xcode is opened only for the Metal debugger (GPU frame capture) and Instruments. Captures can also be saved from code with `MTLCaptureManager` and opened later.
 
 ### Signing and sandbox
@@ -88,7 +88,7 @@ Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 
 1. **Ingest:** copy source videos/photos into `source/`. This is the import action, not a pipeline step: its result is the sources' fingerprint.
 2. **Frames:** extract frames with AVFoundation at a configurable rate or target count, converting HLG/Dolby Vision to SDR.
-3. **Blur filter:** variance of the Laplacian per frame, drop the low percentile, manual override in a frame grid.
+3. **Blur filter:** variance of the Laplacian per frame, keep the sharpest candidate of each group of `candidatesPerFrame` (the "batched" method of Reflct's sharp-frames), manual override in a frame grid. Later, if SfM or training shows the need: choosing among all source frames of a window instead of 2 sampled candidates (on IMG_2006 the 2 candidates reach a median 95% of the window's sharpest frame, below 80% in 12% of windows; dense choice +8% mean score, but every frame must be decoded), rejecting windows that are blurred throughout with an absolute measure (edge width in pixels, as Spirula Studio does), and skipping near-duplicates when the camera stands still (difference hash).
 4. **SfM:** COLMAP `feature_extractor`, then matching, then `global_mapper` (COLMAP 4.x). On the second iPhone capture (227 frames, same GPU matches) it registered 225 images in one model in 42 s, while the incremental `mapper` split them into three models (198 + 23 + 3) in 47 s; both found the same focal length (1599 px). Matching is the bottleneck on CPU: on the 248-frame iPhone spike, extraction took ~30 s while exhaustive brute-force matching (~30.6k pairs, including geometric verification) took 61 min on 14 cores. Defaults: `sequential_matcher` for video frames, `vocab_tree_matcher` for unordered photos, exhaustive matching only through the GPU matcher (see SfM below).
 5. **Undistort:** `image_undistorter` with `--output_type COLMAP`, then move `sparse/*.bin` into `sparse/0`. Cameras are estimated as `SIMPLE_RADIAL` for the iPhone, whose lens distortion is already corrected in camera (`OPENCV` overfits: fx and fy diverged by 5% on the first capture); the model for the Neo 2 is decided on its own capture. The trainer always gets `PINHOLE` input. This matters most for the Neo 2 (119.8° FOV).
 6. **Train:** chosen trainer on `dataset/`, one folder per run.
@@ -147,31 +147,31 @@ Estimates assume full-time work.
 - Manifest and pipeline state machine (done, `StudioCore/`).
 - Import of videos and photos (copy and hashing done; file picker in the app pending).
 - Frame extraction with configurable rate or count, HDR to SDR (done, `FramesStep`: uniform candidates through a video composition; IMG_2006 gives 500 candidates in 11 s). HLG (iPhone HDR, also Dolby Vision 8.4) is read as the HLG signal and converted by `HLGToSDR`, a static display-light conversion after BT.2100/BT.2408-9: OOTF at 1000 cd/m², OOTF adjustment 1/1.15, reference white at 90% SDR, exponential highlight shoulder, BT.1886. AVFoundation's own conversion (reference white at ~60% SDR, identical with the Dolby Vision RPU stripped) cost SIFT 26% of its keypoints on IMG_2007. IMG_2007: 424 4K candidates in 29 s; mean error against the numpy reference 1.3/255 (`spike/scripts/check_hlg_tonemap.py`). PQ is left to AVFoundation.
-- Blur scoring (done, `BlurStep`: Laplacian variance, sharpest candidate per group, manual overrides; 500 frames in 1.7 s) and frame grid to review/override discards (pending, app).
+- Blur scoring (done, `BlurStep`: Laplacian variance, sharpest candidate per group, manual overrides; 500 frames in 1.7 s) and frame grid to review/override discards (done, app: one window, recent projects, sources, pipeline with frame parameters, grid with sharpness relative to the group, click to invert the automatic choice, Quick Look, Apply reruns blur only).
 
 **Verify:**
 
 - Unit tests for the state machine: skip, invalidation, recovery after crash.
 - An HLG iPhone video produces SDR frames with correct colors (compared against a reference frame).
-- Frames hand-labelled as blurry land in the low percentile of the blur score.
+- Reviewing the IMG_2006 groups in the frame grid, the automatic choice is corrected in fewer than 5% of the groups.
 
 ### M2: SfM (2-3 weeks)
 
-- COLMAP runner: feature extraction, matcher chosen by image count and source type, mapper, undistortion, `sparse/0` layout.
-- GPU matcher in Metal (see SfM under open decisions), porting the validated PyTorch prototype. Matches written to the `matches` table, then `geometric_verifier`.
-- Progress parsed from stdout, cancellation of the whole process group.
-- Diagnostics: share of registered images, number of models, mean reprojection error.
+- COLMAP runner: feature extraction, matcher chosen by image count and source type, mapper, undistortion, `sparse/0` layout. Done: `SfMStep` (one camera per source, sequential matching by default, exhaustive as a parameter, `global_mapper`) and `UndistortStep` (PINHOLE, `sparse/0`). IMG_2006 from video to trainer input in 238 s: frames 10 s, blur 1 s, SfM 225 s (matching ~150 s of it), undistortion 2 s; 247 of 250 images in one model, 0.78 px. Brush reads the output (images in one folder per source). Automatic matcher: sequential for video, exhaustive on the GPU for photos only (exhaustive matching folded the IMG_2006 reconstruction: 32.3 vs 36.9 dB in Brush; see `DECISIONS.md`).
+- GPU matcher in Metal (see SfM under open decisions), porting the validated PyTorch prototype. Matches written to the `matches` table, then `geometric_verifier`. Done: `GPUMatcher` (MPS matrix products and a top-2 kernel), used by the exhaustive matcher; identical to COLMAP's CPU brute force on 100 IMG_2006 frames and 21× faster; IMG_2006 end to end in 163 s with exhaustive GPU matching.
+- Progress parsed from stdout, cancellation of the whole process group. Done: `ToolRunner` (SIGTERM to the group, SIGKILL after 5 s), progress per stage in the app.
+- Diagnostics: share of registered images, number of models, mean reprojection error. Done: `ColmapModel` reads the binary model (same numbers as `model_analyzer`), `colmap/sfm.json`, summary in the app.
 - Sparse point cloud and camera frusta in the preview (M4).
 
 **Verify:**
 
-- On both reference datasets at least 95% of images registered in a single model.
-- Cancelling mid-run leaves the step `failed`, and rerunning it succeeds.
-- GPU matcher vs COLMAP CPU brute force on the same database: at least 99% of the CPU matches reproduced, and at least 10× faster.
+- On both reference datasets at least 95% of images registered in a single model. Passed 2026-12-10: IMG_2006 247 of 250 (sequential and exhaustive), truck 251 of 251 (exhaustive). But the truck model had ~90 cameras flipped and the exhaustive IMG_2006 model a misplaced block: the criterion does not catch wrong poses (P5 in `PENDING_DECISIONS.md`).
+- Cancelling mid-run leaves the step `failed`, and rerunning it succeeds. Passed 2026-12-10 (`RealSfMCancelCheck`).
+- GPU matcher vs COLMAP CPU brute force on the same database: at least 99% of the CPU matches reproduced, and at least 10× faster. Passed 2026-12-10: 100% reproduced, none extra, 21× faster (`RealGPUMatcherCheck`, 100 IMG_2006 frames).
 
 ### M3: training (~1 week)
 
-- Integration of Brush (see "Integrating Brush" under decisions).
+- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Where runs live in a project is P4 in `PENDING_DECISIONS.md`.
 - Few exposed parameters: iterations, SH degree.
 - Live progress and preview, cancellation, multiple runs per project.
 
