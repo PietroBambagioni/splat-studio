@@ -20,7 +20,7 @@ public enum Brush {
         public var shDegree = 3
         public var seed = 42
         /// A PLY snapshot every this many steps (the live preview); the last step is always exported.
-        public var exportEvery = 5_000
+        public var exportEvery = 1_000
         /// Every nth image is held out and scored after the last step; nil trains on all images.
         public var evalSplitEvery: Int?
 

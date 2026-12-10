@@ -46,6 +46,18 @@ public struct TrainingRun: Codable, Equatable, Sendable {
             }
             .sorted { $0.step < $1.step }
     }
+
+    /// Exports kept once a newer one exists: every this many steps. The last is always kept.
+    static let keptExportInterval = 5_000
+
+    /// Deletes the exports a newer one superseded, except every `keptExportInterval` steps. Brush
+    /// exports often for the live preview; the run folder keeps what it kept before (see
+    /// `DECISIONS.md`).
+    static func pruneExports(in folder: URL) throws {
+        for export in try exports(in: folder).dropLast() where export.step % keptExportInterval != 0 {
+            try FileManager.default.removeItem(at: export.url)
+        }
+    }
 }
 
 extension ProjectStore {
@@ -88,6 +100,18 @@ extension ProjectStore {
             parameters: parameters, dataset: fingerprint, evaluations: [])
         let folder = try Self.makeRunFolder(in: root.appending(path: TrainingRun.directory), startedAt: run.startedAt)
         try Self.save(run, in: folder)
+        // Superseded exports go while Brush trains, and once more at the end whatever the outcome.
+        // A failed deletion leaves a file behind, nothing worse.
+        let pruning = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                try? TrainingRun.pruneExports(in: folder)
+            }
+        }
+        defer {
+            pruning.cancel()
+            try? TrainingRun.pruneExports(in: folder)
+        }
         do {
             run.evaluations = try await Brush.train(
                 executable: executable, dataset: dataset, output: folder, parameters: parameters, progress: progress)

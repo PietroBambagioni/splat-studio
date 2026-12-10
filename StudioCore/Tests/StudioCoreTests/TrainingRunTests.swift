@@ -81,6 +81,30 @@ struct TrainingRunTests {
         #expect(exports.map(\.url.lastPathComponent) == ["export_05000.ply", "export_10000.ply", "export_30000.ply"])
     }
 
+    @Test func supersededExportsArePrunedButEvery5000thAndTheLast() throws {
+        let sandbox = try Sandbox()
+        for step in stride(from: 1_000, through: 12_000, by: 1_000) {
+            try write("", to: sandbox.folder.appending(path: "export_\(String(format: "%05d", step)).ply"))
+        }
+
+        try TrainingRun.pruneExports(in: sandbox.folder)
+
+        #expect(try TrainingRun.exports(in: sandbox.folder).map(\.step) == [5_000, 10_000, 12_000])
+    }
+
+    @Test func trainingPrunesItsExports() async throws {
+        let sandbox = try Sandbox()
+        let store = try await projectWithDataset(sandbox)
+        let brush = try fakeBrush(in: sandbox.folder, ending: """
+            for step in 04000 05000 06000 07000; do : > "$export_path/export_$step.ply"; done
+            exit 0
+            """)
+
+        let folder = try await store.train(executable: brush, parameters: parameters())
+
+        #expect(try TrainingRun.exports(in: folder).map(\.step) == [5_000, 7_000])
+    }
+
     @Test func runsAreListedNewestFirstWithDistinctFolders() async throws {
         let sandbox = try Sandbox()
         let store = try await projectWithDataset(sandbox)
