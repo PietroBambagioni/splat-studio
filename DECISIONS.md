@@ -20,6 +20,7 @@ Format, newest first:
 **Status:** approved by Pietro (was P4)
 **Context:** M3 asks for several runs per project, each reproducible from its saved config; the step chain has one output per step, replaced atomically.
 **Decision:** option A of P4. Each run is a folder `runs/<yyyyMMdd-HHmmss>/` with `run.json` (status, times, error, Brush commit, every Brush argument including the seed, fingerprint of the `dataset/` it trained on), `train.log`, `export_<step>.ply` and its evaluation. Runs are found by listing `runs/`; `project.json` does not change. A run whose dataset fingerprint differs from the current one is shown as trained on an older dataset.
+**Implementation:** `ProjectStore.train` and `runs()` (`Training/TrainingRun.swift`). Three details differ from the proposal or add to it. brush-cli reports only its crate version (`brush-cli 1.0.0`, the same across commits), so `run.json` keeps the SHA-256 of the executable instead of a commit. The dataset fingerprint hashes `dataset/sparse/0` (cameras, images, points3D) rather than reusing the step record, because COLMAP can return different poses for the same inputs. While a run trains, the pipeline is busy (`pipelineBusy`), so `dataset/` cannot change under Brush. A failed or cancelled run keeps its folder and its error; one left `running` by a crash becomes `failed` ("interrupted") on open, as steps do.
 **Alternatives:** training as a fifth step (one run per project) or a fifth step with run subfolders (fights the step's atomic replace).
 
 ## 2026-12-10: Agents commit on local branches without asking

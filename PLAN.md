@@ -171,7 +171,7 @@ Estimates assume full-time work.
 
 ### M3: training (~1 week)
 
-- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Where runs live in a project is P4 in `PENDING_DECISIONS.md`.
+- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations); the app does not start them yet.
 - Few exposed parameters: iterations, SH degree.
 - Live progress and preview, cancellation, multiple runs per project.
 

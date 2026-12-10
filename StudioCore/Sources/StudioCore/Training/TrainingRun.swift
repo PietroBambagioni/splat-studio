@@ -1,0 +1,144 @@
+import Foundation
+
+public enum TrainingError: Error, Equatable, LocalizedError {
+    case noDataset
+
+    public var errorDescription: String? {
+        switch self {
+        case .noDataset: "The project has no dataset yet: run the pipeline through undistortion first."
+        }
+    }
+}
+
+/// A training run: `runs/<yyyyMMdd-HHmmss>/run.json`, next to the run's `train.log` and
+/// `export_<step>.ply` snapshots. Runs live outside the step chain: training never changes
+/// `project.json` (see `DECISIONS.md`).
+public struct TrainingRun: Codable, Equatable, Sendable {
+    public static let directory = "runs"
+    public static let fileName = "run.json"
+
+    public enum Status: String, Codable, Sendable {
+        case running
+        case done
+        case failed
+    }
+
+    public var status: Status
+    public var startedAt: Date
+    public var finishedAt: Date?
+    public var error: String?
+    /// SHA-256 of the brush-cli executable. brush-cli reports only its crate version, the same
+    /// across commits, so the hash identifies the build.
+    public var trainerSHA256: String
+    public var parameters: Brush.Parameters
+    /// `ProjectStore.datasetFingerprint()` when the run started. If the current value differs,
+    /// the run was trained on an older dataset.
+    public var dataset: String
+    public var evaluations: [Brush.Evaluation]
+}
+
+extension ProjectStore {
+    private static let modelFiles = ["cameras.bin", "images.bin", "points3D.bin"]
+
+    /// Fingerprint of the sparse model in `dataset/sparse/0`, or nil when there is none. Taken
+    /// from the files rather than the step record: COLMAP can give other poses for the same inputs.
+    public nonisolated func datasetFingerprint() throws -> String? {
+        let model = root.appending(path: StepID.undistort.directoryName).appending(path: "sparse/0")
+        let files = Self.modelFiles.map { model.appending(path: $0) }
+        guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }) else {
+            return nil
+        }
+        return try Fingerprint.of(files.map { try Fingerprint.ofFile(at: $0) })
+    }
+
+    /// The runs in `runs/`, newest first. Folders without a readable `run.json` are skipped.
+    public nonisolated func runs() throws -> [(folder: URL, run: TrainingRun)] {
+        try Self.runs(in: root)
+    }
+
+    /// Trains Brush on `dataset/` in a new run folder and returns the folder. A failed or
+    /// cancelled run keeps its folder, with the error in `run.json`. The pipeline cannot run
+    /// meanwhile (`pipelineBusy`), so `dataset/` does not change under the trainer.
+    @discardableResult
+    public func train(
+        executable: URL, parameters: Brush.Parameters, progress: StepReporter = .ignored
+    ) async throws -> URL {
+        let dataset = root.appending(path: StepID.undistort.directoryName)
+        guard manifest.steps[.undistort]?.status == .done, let fingerprint = try datasetFingerprint() else {
+            throw TrainingError.noDataset
+        }
+        _ = try Brush.arguments(dataset: dataset, output: dataset, parameters: parameters)  // Validates.
+        guard !isRunning else { throw ProjectError.pipelineBusy }
+        isRunning = true
+        defer { isRunning = false }
+
+        var run = TrainingRun(
+            status: .running, startedAt: Date(), trainerSHA256: try Fingerprint.ofFile(at: executable),
+            parameters: parameters, dataset: fingerprint, evaluations: [])
+        let folder = try Self.makeRunFolder(in: root.appending(path: TrainingRun.directory), startedAt: run.startedAt)
+        try Self.save(run, in: folder)
+        do {
+            run.evaluations = try await Brush.train(
+                executable: executable, dataset: dataset, output: folder, parameters: parameters, progress: progress)
+        } catch {
+            run.status = .failed
+            run.finishedAt = Date()
+            run.error = error is CancellationError
+                ? "cancelled" : (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            try? Self.save(run, in: folder)
+            throw error
+        }
+        run.status = .done
+        run.finishedAt = Date()
+        try Self.save(run, in: folder)
+        return folder
+    }
+
+    /// Runs left `running` by a crash or force quit become `failed`.
+    static func failInterruptedRuns(in root: URL) throws {
+        for (folder, var run) in try runs(in: root) where run.status == .running {
+            run.status = .failed
+            run.error = "interrupted"
+            try save(run, in: folder)
+        }
+    }
+
+    private static func runs(in root: URL) throws -> [(folder: URL, run: TrainingRun)] {
+        let directory = root.appending(path: TrainingRun.directory)
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
+        let runs = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+            .compactMap { name -> (folder: URL, run: TrainingRun)? in
+                let folder = directory.appending(path: name)
+                guard let data = try? Data(contentsOf: folder.appending(path: TrainingRun.fileName)),
+                      let run = try? decoder().decode(TrainingRun.self, from: data)
+                else { return nil }
+                return (folder, run)
+            }
+        return runs.sorted {
+            ($0.run.startedAt, $0.folder.lastPathComponent) > ($1.run.startedAt, $1.folder.lastPathComponent)
+        }
+    }
+
+    /// `<yyyyMMdd-HHmmss>` in local time, with `-2`, `-3`… if a run started in the same second.
+    private static func makeRunFolder(in directory: URL, startedAt: Date) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let name = formatter.string(from: startedAt)
+        var attempt = 1
+        while true {
+            let folder = directory.appending(path: attempt == 1 ? name : "\(name)-\(attempt)")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                return folder
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                attempt += 1
+            }
+        }
+    }
+
+    private static func save(_ run: TrainingRun, in folder: URL) throws {
+        try encoder().encode(run).write(to: folder.appending(path: TrainingRun.fileName), options: .atomic)
+    }
+}

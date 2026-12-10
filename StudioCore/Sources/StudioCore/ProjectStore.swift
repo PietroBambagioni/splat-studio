@@ -43,8 +43,8 @@ public actor ProjectStore {
         return ProjectStore(root: root, manifest: manifest)
     }
 
-    /// Opens a project. Steps left `running` by a crash or force quit become `failed`, and
-    /// leftover temporary step directories are deleted.
+    /// Opens a project. Steps and training runs left `running` by a crash or force quit become
+    /// `failed`, and leftover temporary step directories are deleted.
     public static func open(at root: URL) throws -> ProjectStore {
         let url = root.appending(path: manifestName)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
@@ -66,6 +66,7 @@ public actor ProjectStore {
             }
             try write(manifest, to: root)
         }
+        try failInterruptedRuns(in: root)
         for entry in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         where entry.lastPathComponent.contains(temporaryMarker) {
             try FileManager.default.removeItem(at: entry)
@@ -138,13 +139,17 @@ public actor ProjectStore {
     }
 
     private static func write(_ manifest: ProjectManifest, to root: URL) throws {
+        try encoder().encode(manifest).write(to: root.appending(path: manifestName), options: .atomic)
+    }
+
+    static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(manifest).write(to: root.appending(path: manifestName), options: .atomic)
+        return encoder
     }
 
-    private static func decoder() -> JSONDecoder {
+    static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
