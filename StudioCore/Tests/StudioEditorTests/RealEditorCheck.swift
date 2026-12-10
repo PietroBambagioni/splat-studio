@@ -109,7 +109,18 @@ struct RealEditorCheck {
             let start = ContinuousClock.now
             let layers = try await session.open([EditorFile(path: ply.lastPathComponent, name: ply.lastPathComponent)])
             let loaded = ContinuousClock.now - start
-            // WebKit draws no frames for a hidden page (another Space, a full-screen app on top).
+            // WebKit draws no frames for a page it considers hidden. Nothing runs `NSApp.run()` in
+            // the test process, so the window server's events, which report the window visible,
+            // wait in the queue until taken. Only AppKit's own: the process exited when mouse
+            // events over the window went through.
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while session.webView.window?.occlusionState.contains(.visible) != true, clock.now < deadline {
+                while let event = NSApp.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
             try #require(session.webView.window?.occlusionState.contains(.visible) == true,
                          "The check window must be on screen to count frames.")
             // A timer ends the count, so it ends even if frames stop.
