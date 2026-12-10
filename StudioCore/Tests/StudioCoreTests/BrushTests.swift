@@ -98,6 +98,35 @@ struct RealBrushCheck {
     }
 }
 
+/// M3 check: training through `Brush.train` reproduces the M0 spike's score on truck. `PLAN.md`,
+/// M0 table: Brush `main` d43bd1e, 30k steps, every 8th image held out, seed 42 scored 26.177 dB
+/// (seed 7: 26.202) with `spike/scripts/eval_renders.py`, which averages per-image PSNR as Brush
+/// does, on 8-bit renders. About 25 minutes on AC power.
+///
+///     STUDIOCORE_BRUSH=/path/to/brush-cli STUDIOCORE_BRUSH_TRUCK=/path/to/tandt/truck \
+///         swift test -c release --filter RealBrushSpikeCheck
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_BRUSH_TRUCK"] != nil))
+struct RealBrushSpikeCheck {
+    @Test func reproducesTheSpikeScoreOnTruck() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
+        let dataset = URL(filePath: try #require(environment["STUDIOCORE_BRUSH_TRUCK"]))
+        let sandbox = try Sandbox()
+        var parameters = Brush.Parameters()
+        parameters.evalSplitEvery = 8
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let evaluations = try await Brush.train(
+            executable: executable, dataset: dataset, output: sandbox.folder, parameters: parameters, progress: .ignored)
+        print("brush truck: \(clock.now - start), \(evaluations)")
+        let evaluation = try #require(evaluations.last)
+        #expect(evaluation.iteration == 30_000)
+        // Seeds 42 and 7 differed by 0.025 dB in M0; 0.1 dB allows for that and for rounding.
+        #expect(abs(evaluation.psnr - 26.177) <= 0.1)
+    }
+}
+
 extension RealBrushCheck {
     @Test func cancellingStopsTraining() async throws {
         let environment = ProcessInfo.processInfo.environment
