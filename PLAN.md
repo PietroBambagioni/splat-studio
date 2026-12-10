@@ -153,7 +153,7 @@ Estimates assume full-time work.
 
 - Unit tests for the state machine: skip, invalidation, recovery after crash.
 - An HLG iPhone video produces SDR frames with correct colors (compared against a reference frame).
-- Reviewing the IMG_2006 groups in the frame grid, the automatic choice is corrected in fewer than 5% of the groups.
+- Reviewing the IMG_2006 groups in the frame grid, the automatic choice is corrected in fewer than 5% of the groups. Passed 2026-12-10: Pietro reviewed the 250 groups (copy `video/m1_review_2006`) and corrected none. M1 accepted.
 
 ### M2: SfM (2-3 weeks)
 
