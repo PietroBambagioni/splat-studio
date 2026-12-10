@@ -16,6 +16,19 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: Brush exports every 1000 steps, intermediate snapshots are pruned
+**Status:** approved by Pietro, provided training slows by at most ~10% (M4 "Verify")
+**Context:** the live preview shows Brush's PLY snapshots. With one every 5000 steps it would change every ~3 min on IMG_2006; late snapshots are ~100 MB, so exporting more often and keeping everything would fill the disk (30 snapshots, ~2.5 GB per 30k run).
+**Decision:** export every 1000 steps; once a newer snapshot exists, delete the previous one unless its step is a multiple of 5000 or the last one, so `runs/` keeps what it keeps today.
+**Alternatives:** every 5000 steps as in M3 (no change, a preview update every few minutes).
+
+## 2026-12-10: The preview uses MetalSplatter at 464eb37, in a StudioPreview target
+**Status:** approved by Pietro (MetalSplatter was chosen in M0; the target and the pin are new)
+**Context:** M4 needs the live training preview, trained runs, the sparse cloud and the SfM cameras in a Metal view, and golden-image tests.
+**Decision:** a `StudioPreview` library target in the StudioCore package, depending on StudioCore and on MetalSplatter pinned to commit 464eb37 (`main`, July 2026). The newest tag, 1.0.1 (February 2026), rejects PLYs with SH degree 1 or 2; 7c943ad (August) reads any degree and cd55a66 (September) validates the `f_rest_*` layout. MetalSplatter brings `spz-swift` (MIT, Niantic, pure Swift); `swift-argument-parser` is resolved but used only by its `SplatConverter` tool. MetalSplatter draws only splats, so the sparse points and the camera frusta get a small Metal pipeline of our own in the same command buffer. Each snapshot becomes a `SplatChunk`; a new one is added disabled and enabled after the next sort, which swaps snapshots without a blank frame. Brush exports in COLMAP's world frame (on IMG_2006 the splat centers and `points3D.bin` have the same median and spread), so points, cameras and splats overlay with no transform. Frames are drawn on demand (camera moved, snapshot arrived), not continuously, to leave the GPU to Brush.
+**Alternatives:** a separate package (one more package to wire and test) or the app target (golden-image tests would need an app test target in the hand-written project).
+**Sources:** [MetalSplatter](https://github.com/scier/MetalSplatter) (MIT) at 464eb37: `SplatRenderer` chunk API, `SampleApp/Scene/MetalKitSceneRenderer.swift`; [spz-swift](https://github.com/scier/spz-swift).
+
 ## 2026-12-10: A rerun of a saved run must score within 0.25 dB
 **Status:** approved by Pietro (was P6: measure at 30k steps and set the tolerance from the spread)
 **Context:** M3 asks that every run be reproducible from its saved config. `run.json` keeps every Brush argument (seed included), the trainer's hash and the dataset fingerprint, and a rerun applies them exactly, but Brush on Metal is not deterministic: identical runs give different splats (the final PLYs differ byte for byte). Three 7k-step runs of IMG_2006 with the same `run.json` settings (seed 42, every 8th image held out) scored 35.42, 35.11 and 35.25 dB, so the 0.1 dB first asked by `RealTrainingReproCheck`, taken from the 0.025 dB between two truck seeds in M0, failed.

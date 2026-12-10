@@ -6,9 +6,22 @@ let package = Package(
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "StudioCore", targets: ["StudioCore"]),
+        .library(name: "StudioPreview", targets: ["StudioPreview"]),
+    ],
+    dependencies: [
+        // Past the 1.0.1 tag, which rejects PLYs with SH degree 1 or 2 (see DECISIONS.md).
+        .package(url: "https://github.com/scier/MetalSplatter.git", revision: "464eb37c55d90d7362a79120fdf8b50d4ae03296"),
     ],
     targets: [
         .target(name: "StudioCore"),
+        .target(
+            name: "StudioPreview",
+            dependencies: [
+                "StudioCore",
+                .product(name: "MetalSplatter", package: "MetalSplatter"),
+                .product(name: "SplatIO", package: "MetalSplatter"),
+            ]),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
+        .testTarget(name: "StudioPreviewTests", dependencies: ["StudioPreview", "StudioCore"]),
     ]
 )
