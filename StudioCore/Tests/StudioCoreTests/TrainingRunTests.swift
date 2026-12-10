@@ -165,11 +165,13 @@ struct TrainingRunTests {
 }
 
 /// M3 check: a run is reproducible from its saved config. Trains a project's dataset, then trains
-/// it again with the parameters read back from the first run's `run.json`, and compares the two
-/// runs. Writes both runs into the project's `runs/`, so give it a copy.
+/// it twice more with the parameters read back from the first run's `run.json`, and compares the
+/// three runs. Brush on Metal is not deterministic (the splats differ between identical runs), so
+/// the scores must agree within noise (see `DECISIONS.md`, 2026-12-10). Writes the runs into the
+/// project's `runs/`, so give it a copy. About 50 minutes on IMG_2006 at 30k steps.
 ///
 ///     STUDIOCORE_BRUSH=/path/to/brush-cli STUDIOCORE_TRAIN_PROJECT=/path/to/project \
-///         [STUDIOCORE_TRAIN_STEPS=7000] swift test -c release --filter RealTrainingReproCheck
+///         [STUDIOCORE_TRAIN_STEPS=30000] swift test -c release --filter RealTrainingReproCheck
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_TRAIN_PROJECT"] != nil))
 struct RealTrainingReproCheck {
     @Test func aRunIsReproducibleFromItsSavedConfig() async throws {
@@ -177,25 +179,28 @@ struct RealTrainingReproCheck {
         let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
         let store = try ProjectStore.open(at: URL(filePath: try #require(environment["STUDIOCORE_TRAIN_PROJECT"])))
         var parameters = Brush.Parameters()
-        parameters.iterations = Int(environment["STUDIOCORE_TRAIN_STEPS"] ?? "") ?? 7_000
+        parameters.iterations = Int(environment["STUDIOCORE_TRAIN_STEPS"] ?? "") ?? parameters.iterations
         parameters.evalSplitEvery = 8
 
         let firstFolder = try await store.train(executable: executable, parameters: parameters)
-        let first = try ProjectStore.decoder().decode(
+        let saved = try ProjectStore.decoder().decode(
             TrainingRun.self, from: Data(contentsOf: firstFolder.appending(path: TrainingRun.fileName)))
-        let secondFolder = try await store.train(executable: executable, parameters: first.parameters)
-        let second = try #require(try store.runs().first { $0.folder == secondFolder }?.run)
+        var folders = [firstFolder]
+        for _ in 0..<2 {
+            folders.append(try await store.train(executable: executable, parameters: saved.parameters))
+        }
+        let all = try store.runs()
+        let runs = try folders.map { folder in try #require(all.first { $0.folder == folder }?.run) }
 
-        let finalPLY = "export_\(parameters.iterations).ply"
-        let identical = try Data(contentsOf: firstFolder.appending(path: finalPLY))
-            == Data(contentsOf: secondFolder.appending(path: finalPLY))
-        print("repro: \(first.evaluations) vs \(second.evaluations); final PLYs identical: \(identical)")
-        #expect(second.parameters == first.parameters)
-        #expect(second.trainerSHA256 == first.trainerSHA256)
-        #expect(second.dataset == first.dataset)
-        let firstPSNR = try #require(first.evaluations.last).psnr
-        let secondPSNR = try #require(second.evaluations.last).psnr
-        // Seeds 42 and 7 differed by 0.025 dB on truck in M0.
-        #expect(abs(firstPSNR - secondPSNR) <= 0.1)
+        let psnrs = try runs.map { try #require($0.evaluations.last).psnr }
+        let spread = psnrs.max()! - psnrs.min()!
+        print("repro: \(runs.map(\.evaluations)); PSNR spread \(spread) dB")
+        for run in runs {
+            #expect(run.parameters == saved.parameters)
+            #expect(run.trainerSHA256 == saved.trainerSHA256)
+            #expect(run.dataset == saved.dataset)
+        }
+        // Three 30k runs of IMG_2006 spread over 0.11 dB (standard deviation 0.06 dB).
+        #expect(spread <= 0.25)
     }
 }
