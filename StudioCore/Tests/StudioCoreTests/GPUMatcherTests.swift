@@ -99,6 +99,14 @@ struct GPUMatcherTests {
         #expect(try run(options) == expected(minMatches: 15))
     }
 
+    @Test func pairsLargerThanABlockAreMatchedAlone() throws {
+        // COLMAP's SIFT gives up to two descriptors per keypoint: 15061 on a 263-photo scene, whose
+        // pairs overflow the default budget.
+        var options = GPUMatcher.Options()
+        options.maxMatrixElements = 100 * 100
+        #expect(try run(options) == expected(minMatches: 15))
+    }
+
     @Test func progressCountsPairs() throws {
         // Image i is matched against the images after it: 3, 2, 1 and 0 pairs of 6.
         let images = syntheticDescriptors(counts: [20, 20, 20, 20], copies: 0, seed: 1)

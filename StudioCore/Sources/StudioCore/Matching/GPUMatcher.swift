@@ -31,7 +31,8 @@ final class GPUMatcher {
         var maxDistance: Float = 0.7
         var minMatches = 15
         /// Floats per similarity matrix: one image is matched against as many following images as
-        /// fit. Two matrices are allocated, 1 GiB in total at the default.
+        /// fit. Two matrices are allocated, 1 GiB in total at the default; they grow to the largest
+        /// pair when one pair does not fit (2 GiB for two images of 16384 descriptors).
         var maxMatrixElements = 1 << 27
     }
 
@@ -150,7 +151,10 @@ final class GPUMatcher {
         for (image, start) in zip(images, starts) where !image.values.isEmpty {
             vDSP_vfltu8(image.values, 1, floats + start * dimension, 1, vDSP_Length(image.values.count))
         }
-        let maxElements = options.maxMatrixElements
+        let largestPair = partners.indices.map { a in
+            images[a].count * (partners[a].map { images[$0].count }.max() ?? 0)
+        }.max() ?? 0
+        let maxElements = max(options.maxMatrixElements, largestPair)
         guard let forward = device.makeBuffer(length: maxElements * 4, options: .storageModePrivate),
               let backward = device.makeBuffer(length: maxElements * 4, options: .storageModePrivate)
         else { throw GPUMatcherError.allocationFailed }
@@ -173,9 +177,6 @@ final class GPUMatcher {
                 var last = first
                 while last + 1 < list.count, list[last + 1] == list[last] + 1,
                       rows * (starts[list[last + 1] + 1] - starts[list[first]]) <= maxElements { last += 1 }
-                guard rows * (starts[list[last] + 1] - starts[list[first]]) <= maxElements else {
-                    throw GPUMatcherError.commandFailed("an image pair does not fit in \(maxElements) floats")
-                }
                 results += try matchBlock(
                     a: a, others: list[first]...list[last], images: images, starts: starts, all: all,
                     forward: forward, backward: backward)
