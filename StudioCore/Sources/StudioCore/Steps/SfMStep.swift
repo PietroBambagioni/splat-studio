@@ -46,10 +46,10 @@ public struct SfMStep: PipelineStep {
     public enum Matcher: String, Codable, Sendable {
         /// Sequential when any frame comes from a video, exhaustive when all are photos.
         case automatic
-        /// Each frame against the next `overlap` frames and frames 2, 4, 8… further: for video.
+        /// Each frame, in name order, against the frames 1, 2, 4… 2^(overlap-1) places later, as
+        /// COLMAP's sequential pairing with quadratic overlap: for video.
         case sequential
-        /// Every pair, matched on the GPU (`GPUMatcher`), then verified by COLMAP's
-        /// `geometric_verifier`. COLMAP's own CPU brute force took an hour for 250 frames.
+        /// Every pair. COLMAP's own CPU brute force took an hour for 250 frames.
         case exhaustive
     }
 
@@ -78,6 +78,22 @@ public struct SfMStep: PipelineStep {
         return frames.allSatisfy { $0.time == nil } ? .exhaustive : .sequential
     }
 
+    /// The sequential pairs of COLMAP 4.2.1 (`SequentialPairGenerator`, quadratic overlap, no rigs):
+    /// in name order (bytes, as `std::string` compares), image i with i + 2^k for k < `overlap`.
+    /// Returns, for each image in the given order, the indices of its partners, ascending.
+    static func sequentialPartners(names: [String], overlap: Int) -> [[Int]] {
+        let order = names.indices.sorted { names[$0].utf8.lexicographicallyPrecedes(names[$1].utf8) }
+        var partners = Array(repeating: [Int](), count: names.count)
+        for (position, image) in order.enumerated() {
+            for power in 0..<overlap {
+                let other = position + (1 << power)
+                guard other < order.count else { break }
+                partners[image].append(order[other])
+            }
+        }
+        return partners.map { $0.sorted() }
+    }
+
     /// The folder, and so the COLMAP camera, of a frame. Frames of a video share the video's
     /// camera. Photos are grouped as COLMAP groups them by EXIF (make, model, focal length, size),
     /// and photos without that metadata by size alone: they usually come from one export.
@@ -103,7 +119,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 3
+    public let version = 4
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -150,26 +166,27 @@ public struct SfMStep: PipelineStep {
             "--ImageReader.single_camera_per_folder", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL",
             "--FeatureExtraction.use_gpu", "0",
         ])
+        // Matched on the GPU (`GPUMatcher`), then verified by COLMAP's `geometric_verifier`: COLMAP
+        // matches on the GPU only with CUDA, and its CPU brute force took 18 of the 20 minutes of a
+        // sequential run on 301 images (train).
         progress("Matching features", fraction: 0)
-        // COLMAP's GPU matcher needs CUDA. Its default CPU matcher goes through faiss, which aborts
-        // with Homebrew's faiss 1.16.1 (see PLAN.md); plain brute force avoids it.
-        let matching = ["--FeatureMatching.use_gpu", "0", "--SiftMatching.cpu_brute_force_matcher", "1"]
-        switch Self.matcher(parameters.matcher, for: frames) {
-        case .automatic, .sequential:
-            try await colmapRun(
-                "sequential_matcher",
-                ["--database_path", database, "--SequentialMatching.overlap", String(parameters.overlap)] + matching)
-        case .exhaustive:
-            do {  // The connection closes before COLMAP opens the database again.
-                let store = try ColmapDatabase(at: URL(filePath: database))
-                let pairs = try GPUMatcher().matchExhaustive(try store.descriptors()) {
-                    progress("Matching features", fraction: $0)
-                }
-                try store.writeMatches(pairs.map { ($0.a, $0.b, $0.matches) })
+        do {  // The connection closes before COLMAP opens the database again.
+            let store = try ColmapDatabase(at: URL(filePath: database))
+            let descriptors = try store.descriptors()
+            let report = { (fraction: Double) in progress("Matching features", fraction: fraction) }
+            let pairs = switch Self.matcher(parameters.matcher, for: frames) {
+            case .automatic, .sequential:
+                try GPUMatcher().match(
+                    descriptors,
+                    partners: Self.sequentialPartners(names: descriptors.map(\.name), overlap: parameters.overlap),
+                    progress: report)
+            case .exhaustive:
+                try GPUMatcher().matchExhaustive(descriptors, progress: report)
             }
-            progress("Verifying matches")
-            try await colmapRun("geometric_verifier", ["--database_path", database])
+            try store.writeMatches(pairs.map { ($0.a, $0.b, $0.matches) })
         }
+        progress("Verifying matches")
+        try await colmapRun("geometric_verifier", ["--database_path", database])
         progress("Mapping", fraction: 0)
         try await colmapRun("mapper", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
@@ -208,7 +225,6 @@ public struct SfMStep: PipelineStep {
             return done / total
         }
         if let value = fraction(after: "Processed file ") { return ("Extracting features", value) }
-        if let value = fraction(after: "Processing image ") { return ("Matching features", value) }
         // Exhaustive matching: "Processing block [i/n, j/n]" (controllers/pairing.cc).
         if line.contains("Processing block "),
            let match = line.firstMatch(of: /Processing block \[(\d+)\/(\d+), (\d+)\/(\d+)\]/),

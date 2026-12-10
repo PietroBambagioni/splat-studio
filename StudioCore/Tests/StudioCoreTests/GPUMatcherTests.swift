@@ -116,6 +116,23 @@ struct GPUMatcherTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func matchesOnlyTheGivenPartners() throws {
+        // Partners that are not contiguous, before and after the image, and a pair below the minimum.
+        let partners = [[1, 3], [0, 4], [], [], [0, 1, 3]]
+        var reference: [String: [SIMD2<UInt32>]] = [:]
+        for (a, list) in partners.enumerated() {
+            for b in list {
+                let matches = referenceMatches(images[a], images[b])
+                if matches.count >= 15 { reference["\(images[a].imageID)-\(images[b].imageID)"] = matches }
+            }
+        }
+        #expect(reference.count >= 2)
+
+        let results = try GPUMatcher().match(images, partners: partners)
+
+        #expect(Dictionary(uniqueKeysWithValues: results.map { ("\($0.a)-\($0.b)", $0.matches) }) == reference)
+    }
+
     @Test func pairsBelowTheMinimumAreDropped() throws {
         var options = GPUMatcher.Options()
         options.minMatches = 1
@@ -126,12 +143,14 @@ struct GPUMatcherTests {
     }
 }
 
-/// Compares the GPU matcher with COLMAP's CPU brute force on real features. Needs two copies of
-/// one database after `feature_extractor`: one matched by `colmap exhaustive_matcher
-/// --FeatureMatching.use_gpu 0 --SiftMatching.cpu_brute_force_matcher 1`, one untouched.
+/// Compares the GPU matcher with COLMAP's CPU brute force on real features. Needs a database
+/// matched by `colmap exhaustive_matcher --FeatureMatching.use_gpu 0
+/// --SiftMatching.cpu_brute_force_matcher 1`, or by `sequential_matcher` with the same options and
+/// `--SequentialMatching.overlap N` (then set `STUDIOCORE_MATCH_OVERLAP=N`). The GPU matcher reads
+/// only descriptors, so the features may come from the same database.
 ///
 ///     STUDIOCORE_MATCH_FEATURES=features.db STUDIOCORE_MATCH_REFERENCE=cpu.db \
-///         swift test -c release --filter RealGPUMatcherCheck
+///         [STUDIOCORE_MATCH_OVERLAP=10] swift test -c release --filter RealGPUMatcherCheck
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_MATCH_REFERENCE"] != nil))
 struct RealGPUMatcherCheck {
     @Test func reproducesCOLMAPOnRealFeatures() throws {
@@ -142,11 +161,20 @@ struct RealGPUMatcherCheck {
         let images = try features.descriptors()
         let clock = ContinuousClock()
         let start = clock.now
-        let results = try GPUMatcher().matchExhaustive(images)
+        let results = if let overlap = environment["STUDIOCORE_MATCH_OVERLAP"].flatMap(Int.init) {
+            try GPUMatcher().match(
+                images, partners: SfMStep.sequentialPartners(names: images.map(\.name), overlap: overlap))
+        } else {
+            try GPUMatcher().matchExhaustive(images)
+        }
         let elapsed = clock.now - start
 
         var gpu: [Int64: Set<SIMD2<UInt32>>] = [:]
-        for pair in results { gpu[ColmapDatabase.pairID(pair.a, pair.b)] = Set(pair.matches) }
+        for pair in results {
+            // The database orders each pair by image ID, as `writeMatches` does.
+            gpu[ColmapDatabase.pairID(pair.a, pair.b)] =
+                Set(pair.a < pair.b ? pair.matches : pair.matches.map { SIMD2($0.y, $0.x) })
+        }
         let referenceCount = reference.values.reduce(0) { $0 + $1.count }
         let reproduced = reference.reduce(0) { total, entry in
             total + entry.value.filter { gpu[entry.key]?.contains($0) == true }.count

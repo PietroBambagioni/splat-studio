@@ -17,7 +17,7 @@ public enum GPUMatcherError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Exhaustive SIFT matching on the GPU with the rule of COLMAP 4.2.1's CPU brute-force matcher
+/// SIFT matching on the GPU with the rule of COLMAP 4.2.1's CPU brute-force matcher
 /// (`FindBestMatchesOneWayBruteForce`, cross-checked), ported from `spike/scripts/gpu_match.py`.
 ///
 /// For uint8 descriptors the dot product is exact in float32 (every partial sum stays below
@@ -128,12 +128,21 @@ final class GPUMatcher {
     func matchExhaustive(
         _ images: [ColmapDatabase.Descriptors], progress: (Double) -> Void = { _ in }
     ) throws -> [PairMatches] {
+        try match(images, partners: images.indices.map { Array(($0 + 1)..<images.count) }, progress: progress)
+    }
+
+    /// Matches image `a` with every image in `partners[a]` (ascending indices, without `a`).
+    /// `progress` gets the share of pairs done.
+    func match(
+        _ images: [ColmapDatabase.Descriptors], partners: [[Int]], progress: (Double) -> Void = { _ in }
+    ) throws -> [PairMatches] {
+        precondition(partners.count == images.count)
         let dimension = ColmapDatabase.siftDimension
         let starts = images.reduce(into: [0]) { $0.append($0.last! + $1.count) }
         let totalRows = starts.last!
         guard totalRows > 0 else { return [] }
 
-        // All descriptors as float rows, in image order: the images after any image are contiguous.
+        // All descriptors as float rows, in image order, so runs of consecutive images are contiguous.
         guard let all = device.makeBuffer(length: totalRows * dimension * 4, options: .storageModeShared) else {
             throw GPUMatcherError.allocationFailed
         }
@@ -147,26 +156,28 @@ final class GPUMatcher {
         else { throw GPUMatcherError.allocationFailed }
 
         var results: [PairMatches] = []
-        let totalPairs = Double(images.count * (images.count - 1) / 2)
+        let totalPairs = Double(partners.reduce(0) { $0 + $1.count })
         var pairsDone = 0
         for a in images.indices {
             try Task.checkCancellation()
             defer {
-                pairsDone += images.count - 1 - a
+                pairsDone += partners[a].count
                 progress(totalPairs > 0 ? Double(pairsDone) / totalPairs : 1)
             }
             let rows = images[a].count
+            let list = partners[a]
             guard rows > 0 else { continue }
-            // Following images in blocks whose similarity matrix fits the buffers.
-            var first = a + 1
-            while first < images.count {
+            // Runs of consecutive partners, in blocks whose similarity matrix fits the buffers.
+            var first = 0
+            while first < list.count {
                 var last = first
-                while last + 1 < images.count, rows * (starts[last + 2] - starts[first]) <= maxElements { last += 1 }
-                guard rows * (starts[last + 1] - starts[first]) <= maxElements else {
+                while last + 1 < list.count, list[last + 1] == list[last] + 1,
+                      rows * (starts[list[last + 1] + 1] - starts[list[first]]) <= maxElements { last += 1 }
+                guard rows * (starts[list[last] + 1] - starts[list[first]]) <= maxElements else {
                     throw GPUMatcherError.commandFailed("an image pair does not fit in \(maxElements) floats")
                 }
                 results += try matchBlock(
-                    a: a, others: first...last, images: images, starts: starts, all: all,
+                    a: a, others: list[first]...list[last], images: images, starts: starts, all: all,
                     forward: forward, backward: backward)
                 first = last + 1
             }
