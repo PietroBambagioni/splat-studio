@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import StudioCore
 import StudioEditor
 
@@ -48,7 +48,23 @@ final class EditorModel {
         session = Bundle.main.url(forResource: "dist", withExtension: nil).map {
             EditorSession(superSplat: $0, project: store.root)
         }
-        if session == nil { errorMessage = "The SuperSplat build is missing from the app bundle." }
+        guard let session else {
+            errorMessage = "The SuperSplat build is missing from the app bundle."
+            return
+        }
+        // Exports from SuperSplat's own File menu (other formats, a web viewer) go where the user
+        // picks; Save is what keeps an edit in the project.
+        session.chooseDestination = { [weak session] name in
+            guard let window = session?.webView.window else { return nil }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.canCreateDirectories = true
+            return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
+        }
+        session.downloadEnded = { [weak self] url, error in
+            guard let error else { return }
+            self?.errorMessage = "Cannot export \(url.lastPathComponent): \(message(for: error))"
+        }
     }
 
     var canSave: Bool { opened.count == 1 && !isLoading && !isSaving }
