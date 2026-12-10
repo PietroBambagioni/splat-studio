@@ -46,8 +46,10 @@ enum ToolRunner {
     /// With `terminal`, the tool writes to a pseudo-terminal instead of a pipe, for tools that
     /// draw progress only on a terminal (brush-cli). Carriage returns then also end lines,
     /// escape sequences are removed, runs of spaces (padding of redrawn bars) become one, and
-    /// the log gets each line once per change. `environment`
-    /// is added to the current environment.
+    /// the log gets each line once per change. The tool also gets `TERM=xterm-256color`: we own
+    /// the terminal, and an app started from the Finder has no TERM, without which indicatif
+    /// (brush-cli's bars) draws nothing. `environment` is added to the current environment and
+    /// can override TERM.
     static func run(
         _ executable: URL, arguments: [String], log: URL, gracePeriod: Duration = .seconds(5),
         terminal: Bool = false, environment: [String: String] = [:],
@@ -65,9 +67,9 @@ enum ToolRunner {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        if !environment.isEmpty {
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-        }
+        var childEnvironment = ProcessInfo.processInfo.environment
+        if terminal { childEnvironment["TERM"] = "xterm-256color" }
+        process.environment = childEnvironment.merging(environment) { $1 }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = writing
         process.standardError = writing

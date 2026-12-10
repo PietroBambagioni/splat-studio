@@ -46,6 +46,23 @@ struct ToolRunnerTests {
         }
     }
 
+    @Test func terminalModeSetsTERMUnlessTheCallerDoes() async throws {
+        // indicatif draws no bars without TERM, and an app started from the Finder has none.
+        let sandbox = try Sandbox()
+        let inherited = ProcessInfo.processInfo.environment["TERM"] ?? ""
+        let cases: [(terminal: Bool, environment: [String: String], expected: String)] = [
+            (true, [:], "xterm-256color"), (true, ["TERM": "vt100"], "vt100"), (false, [:], inherited),
+        ]
+        for (terminal, environment, expected) in cases {
+            let lines = Lines()
+            try await ToolRunner.run(
+                // printenv, not $TERM: sh sets an unexported TERM=dumb when there is none.
+                shell, arguments: ["-c", "echo \"TERM=$(printenv TERM)\""], log: sandbox.folder.appending(path: "tool.log"),
+                terminal: terminal, environment: environment, onLine: lines.append)
+            #expect(lines.all == ["TERM=\(expected)"])
+        }
+    }
+
     @Test func terminalModeKeepsTheOutputOfToolsThatExitAtOnce() async throws {
         // macOS discards a terminal's unread output when its last holder closes it, so a tool
         // that exits before the reader starts must still be heard (lost under load before).
