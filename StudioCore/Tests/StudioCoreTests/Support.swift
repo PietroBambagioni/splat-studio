@@ -8,7 +8,9 @@ actor RunLog {
     func record(_ id: StepID) { ran.append(id) }
 }
 
-struct FakeError: Error, Equatable {}
+struct FakeError: Error, Equatable, LocalizedError {
+    var errorDescription: String? { "fake failure" }
+}
 
 /// A step that appends `<id>:<value>` to its input's `out.txt` and writes the result to its
 /// output, so the final output shows which parameters every step ran with.
@@ -29,7 +31,7 @@ struct FakeStep: PipelineStep {
     var behavior: Behavior
     let log: RunLog
 
-    @concurrent func run(input: URL, output: URL) async throws {
+    @concurrent func run(input: URL, output: URL, progress: StepReporter) async throws {
         await log.record(id)
         try write("partial", to: output.appending(path: "partial.txt"))
         switch behavior {

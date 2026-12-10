@@ -64,7 +64,8 @@ import Testing
         }
         let steps = await store.manifest.steps
         #expect(steps[.blur]?.status == .failed)
-        #expect(steps[.blur]?.error == String(describing: FakeError()))
+        // The description the app shows, not the Swift value.
+        #expect(steps[.blur]?.error == "fake failure")
         #expect(steps[.sfm] == nil && steps[.undistort] == nil)
         #expect(try read(blurOutput) == previous)
         #expect(try sandbox.temporaryEntries().isEmpty)

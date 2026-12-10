@@ -4,12 +4,15 @@ import Foundation
 extension ProjectStore {
     /// Runs `steps` in order, skipping each step whose last execution is `done` with the same
     /// fingerprint and whose output directory still exists. `steps` must be a prefix of the
-    /// pipeline in `StepID` order. Returns the steps that actually ran.
+    /// pipeline in `StepID` order. Returns the steps that actually ran. `progress` is called from
+    /// any thread while a step runs.
     ///
     /// A step that fails or is cancelled is recorded as `failed`, its partial output is deleted
     /// and the previous output, if any, stays in place; the error is rethrown.
     @discardableResult
-    public func run(_ steps: [any PipelineStep]) async throws -> [StepID] {
+    public func run(
+        _ steps: [any PipelineStep], progress: @escaping @Sendable (StepProgress) -> Void = { _ in }
+    ) async throws -> [StepID] {
         guard steps.map(\.id) == Array(StepID.allCases.prefix(steps.count)) else {
             throw ProjectError.invalidStepOrder
         }
@@ -26,7 +29,9 @@ extension ProjectStore {
                 StepFingerprintInput(step: step.id, version: step.version, parameters: parameters, upstream: upstream))
             let output = root.appending(path: step.id.directoryName)
             if !isUpToDate(step.id, fingerprint: fingerprint, output: output) {
-                try await execute(step, parameters: parameters, fingerprint: fingerprint, input: input, output: output)
+                let reporter = StepReporter { [id = step.id] in progress(StepProgress(step: id, stage: $0, fraction: $1)) }
+                try await execute(
+                    step, parameters: parameters, fingerprint: fingerprint, input: input, output: output, progress: reporter)
                 executed.append(step.id)
             }
             upstream = fingerprint
@@ -36,7 +41,8 @@ extension ProjectStore {
     }
 
     private func execute(
-        _ step: some PipelineStep, parameters: JSONValue, fingerprint: String, input: URL, output: URL
+        _ step: some PipelineStep, parameters: JSONValue, fingerprint: String, input: URL, output: URL,
+        progress: StepReporter
     ) async throws {
         // The steps after this one were computed from the output about to be replaced. Their
         // fingerprints alone would not notice: a step rerun with the same inputs can produce a
@@ -51,12 +57,14 @@ extension ProjectStore {
         let temporary = root.appending(path: step.id.directoryName + Self.temporaryMarker + UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
-            try await step.run(input: input, output: temporary)
+            try await step.run(input: input, output: temporary, progress: progress)
             try Task.checkCancellation()
             try Self.replace(output, with: temporary)
         } catch {
             try? FileManager.default.removeItem(at: temporary)
-            let message = error is CancellationError ? "cancelled" : String(describing: error)
+            // Shown in the app: the error's own description when it has one.
+            let message = error is CancellationError
+                ? "cancelled" : (error as? LocalizedError)?.errorDescription ?? String(describing: error)
             try? update {
                 $0.steps[step.id]?.status = .failed
                 $0.steps[step.id]?.finishedAt = Date()

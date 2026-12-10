@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import StudioCore
 
@@ -29,7 +30,7 @@ import Testing
         let input = try makeFrames(in: sandbox)
         let output = sandbox.folder.appending(path: "blur")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
-        try await BlurStep(parameters: parameters).run(input: input, output: output)
+        try await BlurStep(parameters: parameters).run(input: input, output: output, progress: .ignored)
         let report = try JSONDecoder().decode(
             BlurReport.self, from: Data(contentsOf: output.appending(path: BlurReport.fileName)))
         let images = try FileManager.default.contentsOfDirectory(
@@ -63,6 +64,19 @@ import Testing
         #expect(images == ["v_00001.jpg", "v_00002.jpg", "v_00003.jpg"])
     }
 
+    @Test func selectIsPureAndMatchesTheRule() {
+        let frames: [FrameIndex.Frame] = [
+            .init(name: "a", source: "v", time: 0, group: 0), .init(name: "b", source: "v", time: 1, group: 0),
+            .init(name: "c", source: "v", time: 2, group: 1), .init(name: "d", source: "v", time: 3, group: 1),
+            .init(name: "p", source: "p", time: nil, group: nil),
+        ]
+        // Group 1 ties: the first frame wins.
+        let entries = BlurStep.select(frames: frames, scores: [1, 5, 3, 3, 0], overrides: ["a": .keep, "p": .drop])
+        #expect(entries.map(\.reason) == [.keptByUser, .sharpest, .sharpest, .sharperInGroup, .droppedByUser])
+        #expect(entries.map(\.selected) == [true, true, true, false, false])
+        #expect(entries.map(\.score) == [1, 5, 3, 3, 0])
+    }
+
     @Test func unknownOverrideFails() async throws {
         let sandbox = try Sandbox()
         await #expect(throws: BlurError.unknownFrames(["gone.jpg"])) {
@@ -87,9 +101,24 @@ import Testing
         let steps: [any PipelineStep] = [
             FramesStep(parameters: .init(targetFrames: 5, candidatesPerFrame: 2)), BlurStep(),
         ]
-        #expect(try await store.run(steps) == [.frames, .blur])
+        let reports = Mutex<[StepProgress]>([])
+        #expect(try await store.run(steps) { progress in reports.withLock { $0.append(progress) } } == [.frames, .blur])
         let selected = try FileManager.default.contentsOfDirectory(
             atPath: sandbox.projectRoot.appending(path: "blur/images").path(percentEncoded: false)).sorted()
         #expect(selected == ["walk_00002.jpg", "walk_00004.jpg", "walk_00006.jpg", "walk_00008.jpg", "walk_00010.jpg"])
+
+        // The frame index of the selection, which SfM reads to know each frame's source.
+        let index = try JSONDecoder().decode(
+            FrameIndex.self, from: Data(contentsOf: sandbox.projectRoot.appending(path: "blur/\(FrameIndex.fileName)")))
+        #expect(index.frames.map(\.name) == selected)
+        #expect(index.frames.allSatisfy { $0.source == "walk.mov" })
+
+        let progress = reports.withLock { $0 }
+        for step in [StepID.frames, .blur] {
+            let fractions = progress.filter { $0.step == step }.compactMap(\.fraction)
+            #expect(!fractions.isEmpty, "\(step)")
+            #expect(fractions.last == 1, "\(step)")
+        }
+        #expect(progress.first?.step == .frames && progress.last?.step == .blur)
     }
 }

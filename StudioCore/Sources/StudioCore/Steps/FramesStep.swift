@@ -54,14 +54,14 @@ public struct FramesStep: PipelineStep {
     }
 
     public let id = StepID.frames
-    public let version = 2
+    public let version = 3
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
         self.parameters = parameters
     }
 
-    @concurrent public func run(input: URL, output: URL) async throws {
+    @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
         guard parameters.targetFrames > 0, parameters.candidatesPerFrame > 0, parameters.maxDimension > 0 else {
             throw FramesError.invalidParameters
         }
@@ -84,19 +84,26 @@ public struct FramesStep: PipelineStep {
 
         var frames: [FrameIndex.Frame] = []
         let totalSeconds = videos.reduce(0) { $0 + $1.duration.seconds }
+        let kept = videos.map {
+            max(1, Int((Double(parameters.targetFrames) * $0.duration.seconds / totalSeconds).rounded()))
+        }
+        let total = Double(kept.reduce(0, +) * parameters.candidatesPerFrame + photos.count)
+        let report = { (done: Int) in progress("Extracting frames", fraction: Double(done) / total) }
         var nextGroup = 0
-        for video in videos {
-            let kept = max(1, Int((Double(parameters.targetFrames) * video.duration.seconds / totalSeconds).rounded()))
+        for (video, kept) in zip(videos, kept) {
             frames += try await extract(
                 video.url, duration: video.duration, candidates: kept * parameters.candidatesPerFrame,
-                firstGroup: nextGroup, into: output)
+                firstGroup: nextGroup, into: output
+            ) { [done = frames.count] in report(done + $0) }
             nextGroup += kept
         }
         for photo in photos {
+            report(frames.count)
             try Task.checkCancellation()
             let name = photo.deletingPathExtension().lastPathComponent + ".jpg"
             try Imaging.writeJPEG(
-                try Imaging.photo(at: photo, maxDimension: parameters.maxDimension), to: output.appending(path: name))
+                try Imaging.photo(at: photo, maxDimension: parameters.maxDimension), to: output.appending(path: name),
+                properties: try Imaging.cameraProperties(of: photo))
             frames.append(.init(name: name, source: photo.lastPathComponent, time: nil, group: nil))
         }
         guard !frames.isEmpty else { throw FramesError.noFrames }
@@ -110,8 +117,10 @@ public struct FramesStep: PipelineStep {
         try encoder.encode(FrameIndex(frames: frames)).write(to: output.appending(path: FrameIndex.fileName))
     }
 
+    /// `extracted` gets the number of frames written so far.
     private func extract(
-        _ url: URL, duration: CMTime, candidates: Int, firstGroup: Int, into output: URL
+        _ url: URL, duration: CMTime, candidates: Int, firstGroup: Int, into output: URL,
+        extracted: (Int) -> Void
     ) async throws -> [FrameIndex.Frame] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -164,6 +173,7 @@ public struct FramesStep: PipelineStep {
             frames.append(.init(
                 name: name, source: url.lastPathComponent, time: sample.presentationTimeStamp.seconds,
                 group: firstGroup + index / parameters.candidatesPerFrame))
+            extracted(frames.count)
         }
         return frames
     }

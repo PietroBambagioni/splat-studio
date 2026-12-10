@@ -78,11 +78,15 @@ func rgbaPixels(of url: URL) throws -> (width: Int, bytes: [UInt8]) {
     return (image.width, bytes)
 }
 
-/// Writes a JPEG with the given EXIF orientation (6: the stored image must be rotated 90° to display).
-func writePhoto(to url: URL, width: Int, height: Int, orientation: Int = 1, pattern: Pattern = .checkerboard) throws {
+/// Writes a JPEG with the given EXIF orientation (6: the stored image must be rotated 90° to display)
+/// and any other properties (`kCGImagePropertyTIFFDictionary`, `kCGImagePropertyGPSDictionary`…).
+func writePhoto(
+    to url: URL, width: Int, height: Int, orientation: Int = 1, pattern: Pattern = .checkerboard,
+    properties: [CFString: Any] = [:]
+) throws {
     let destination = try require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
-    CGImageDestinationAddImage(destination, try image(width: width, height: height, pattern: pattern),
-                               [kCGImagePropertyOrientation: orientation] as CFDictionary)
+    let all = properties.merging([kCGImagePropertyOrientation: orientation]) { $1 }
+    CGImageDestinationAddImage(destination, try image(width: width, height: height, pattern: pattern), all as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
 }
 

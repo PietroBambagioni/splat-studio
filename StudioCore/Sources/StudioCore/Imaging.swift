@@ -52,19 +52,44 @@ enum Imaging {
         return try redraw(image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, alpha: .noneSkipLast)
     }
 
-    static func writeJPEG(_ image: CGImage, to url: URL) throws {
+    /// The EXIF fields COLMAP groups photos into cameras by and takes its focal length prior from
+    /// (make, model, focal length). Nothing else is kept: photos carry GPS coordinates and times.
+    static func cameraProperties(of url: URL) throws -> [CFString: Any] {
+        let properties = try self.properties(of: url)
+        var result: [CFString: Any] = [:]
+        if let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            let kept = tiff.filter { [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel].contains($0.key) }
+            if !kept.isEmpty { result[kCGImagePropertyTIFFDictionary] = kept }
+        }
+        if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            let keys = [kCGImagePropertyExifFocalLength, kCGImagePropertyExifFocalLenIn35mmFilm]
+            let kept = exif.filter { keys.contains($0.key) }
+            if !kept.isEmpty { result[kCGImagePropertyExifDictionary] = kept }
+        }
+        return result
+    }
+
+    /// Writes `image` as a JPEG with only the given metadata (for example `cameraProperties`).
+    static func writeJPEG(_ image: CGImage, to url: URL, properties: [CFString: Any] = [:]) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw ImagingError.writeFailed(path: url.path(percentEncoded: false)) }
-        let options = [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary
-        CGImageDestinationAddImage(destination, image, options)
+        let options = properties.merging([kCGImageDestinationLossyCompressionQuality: jpegQuality]) { $1 }
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             throw ImagingError.writeFailed(path: url.path(percentEncoded: false))
         }
     }
 
-    static func pixelSize(of url: URL) throws -> (width: Int, height: Int) {
+    /// The image's ImageIO properties (size, TIFF, EXIF, GPS dictionaries).
+    static func properties(of url: URL) throws -> [CFString: Any] {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { throw ImagingError.unreadableImage(path: url.path(percentEncoded: false)) }
+        return properties
+    }
+
+    static func pixelSize(of url: URL) throws -> (width: Int, height: Int) {
+        guard let properties = try? self.properties(of: url),
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { throw ImagingError.unreadableImage(path: url.path(percentEncoded: false)) }

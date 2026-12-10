@@ -37,8 +37,8 @@ public enum BlurError: Error, Equatable {
 /// stays uniform along the video. Dropping a low percentile instead could remove a whole stretch
 /// filmed while moving fast, which is where SfM then breaks. Manual overrides win.
 ///
-/// Output: `scores.json` and `images/` with the selected frames (APFS clones, no extra space),
-/// the input of SfM.
+/// Output: `scores.json`, `images/` with the selected frames (APFS clones, no extra space) and
+/// `frames.json` with their entries of the frame index, the input of SfM.
 public struct BlurStep: PipelineStep {
     public enum Decision: String, Codable, Sendable {
         case keep
@@ -60,14 +60,14 @@ public struct BlurStep: PipelineStep {
     static let scoringWidth = 1024
 
     public let id = StepID.blur
-    public let version = 1
+    public let version = 2
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
         self.parameters = parameters
     }
 
-    @concurrent public func run(input: URL, output: URL) async throws {
+    @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
         let indexURL = input.appending(path: FrameIndex.fileName)
         guard FileManager.default.fileExists(atPath: indexURL.path(percentEncoded: false)) else {
             throw BlurError.missingFrameIndex
@@ -76,24 +76,10 @@ public struct BlurStep: PipelineStep {
         let unknown = Set(parameters.overrides.keys).subtracting(frames.map(\.name))
         guard unknown.isEmpty else { throw BlurError.unknownFrames(unknown.sorted()) }
 
-        let scores = try await score(frames.map { input.appending(path: $0.name) })
-        var sharpest: [Int: Int] = [:]  // group -> index of its sharpest frame (first on ties)
-        for (index, frame) in frames.enumerated() {
-            guard let group = frame.group else { continue }
-            if let best = sharpest[group], scores[best] >= scores[index] { continue }
-            sharpest[group] = index
+        let scores = try await score(frames.map { input.appending(path: $0.name) }) {
+            progress("Scoring sharpness", fraction: $0)
         }
-
-        let entries = frames.enumerated().map { index, frame -> BlurReport.Entry in
-            let reason: BlurReport.Reason = switch (parameters.overrides[frame.name], frame.group) {
-            case (.keep?, _): .keptByUser
-            case (.drop?, _): .droppedByUser
-            case (nil, nil): .photo
-            case (nil, let group?): sharpest[group] == index ? .sharpest : .sharperInGroup
-            }
-            let selected = [.sharpest, .photo, .keptByUser].contains(reason)
-            return .init(name: frame.name, score: scores[index], selected: selected, reason: reason)
-        }
+        let entries = Self.select(frames: frames, scores: scores, overrides: parameters.overrides)
         guard entries.contains(where: \.selected) else { throw BlurError.noFramesSelected }
 
         let images = output.appending(path: Self.imagesDirectory)
@@ -104,10 +90,38 @@ public struct BlurStep: PipelineStep {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(BlurReport(entries: entries)).write(to: output.appending(path: BlurReport.fileName))
+        let selected = zip(frames, entries).filter { $1.selected }.map(\.0)
+        try encoder.encode(FrameIndex(frames: selected)).write(to: output.appending(path: FrameIndex.fileName))
+    }
+
+    /// The selection for given scores: the sharpest candidate of each group (the first on ties)
+    /// and every photo, then the overrides. Pure, so the frame grid can preview pending overrides
+    /// with the same rule the step applies. `scores` are aligned with `frames`.
+    public static func select(
+        frames: [FrameIndex.Frame], scores: [Double], overrides: [String: Decision]
+    ) -> [BlurReport.Entry] {
+        precondition(frames.count == scores.count, "one score per frame")
+        var sharpest: [Int: Int] = [:]  // group -> index of its sharpest frame
+        for (index, frame) in frames.enumerated() {
+            guard let group = frame.group else { continue }
+            if let best = sharpest[group], scores[best] >= scores[index] { continue }
+            sharpest[group] = index
+        }
+        return frames.enumerated().map { index, frame in
+            let reason: BlurReport.Reason = switch (overrides[frame.name], frame.group) {
+            case (.keep?, _): .keptByUser
+            case (.drop?, _): .droppedByUser
+            case (nil, nil): .photo
+            case (nil, let group?): sharpest[group] == index ? .sharpest : .sharperInGroup
+            }
+            let selected = [.sharpest, .photo, .keptByUser].contains(reason)
+            return .init(name: frame.name, score: scores[index], selected: selected, reason: reason)
+        }
     }
 
     /// Scores in parallel, at most one image per core at a time.
-    private func score(_ urls: [URL]) async throws -> [Double] {
+    /// `scored` gets the share of images scored so far.
+    private func score(_ urls: [URL], scored: (Double) -> Void) async throws -> [Double] {
         try await withThrowingTaskGroup(of: (Int, Double).self) { group in
             var scores = [Double](repeating: 0, count: urls.count)
             var next = 0
@@ -117,8 +131,11 @@ public struct BlurStep: PipelineStep {
                 next += 1
             }
             for _ in 0..<min(ProcessInfo.processInfo.activeProcessorCount, urls.count) { addTask() }
+            var done = 0
             while let (index, score) = try await group.next() {
                 scores[index] = score
+                done += 1
+                scored(Double(done) / Double(urls.count))
                 if next < urls.count { addTask() }
             }
             return scores

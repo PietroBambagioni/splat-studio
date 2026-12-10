@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import StudioCore
 
@@ -8,7 +9,7 @@ import Testing
     private func runStep(_ parameters: FramesStep.Parameters, in sandbox: borrowing Sandbox) async throws -> (FrameIndex, URL) {
         let output = sandbox.folder.appending(path: "frames-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
-        try await FramesStep(parameters: parameters).run(input: sandbox.sources, output: output)
+        try await FramesStep(parameters: parameters).run(input: sandbox.sources, output: output, progress: .ignored)
         let index = try JSONDecoder().decode(
             FrameIndex.self, from: Data(contentsOf: output.appending(path: FrameIndex.fileName)))
         return (index, output)
@@ -67,6 +68,34 @@ import Testing
         let (index, output) = try await runStep(.init(), in: sandbox)
         #expect(index.frames == [.init(name: "photo.jpg", source: "photo.jpg", time: nil, group: nil)])
         #expect(try Imaging.pixelSize(of: output.appending(path: "photo.jpg")) == (32, 64))
+    }
+
+    @Test func photosKeepTheirCameraButNotTheirLocation() async throws {
+        let sandbox = try Sandbox()
+        try writePhoto(
+            to: sandbox.sources.appending(path: "photo.jpg"), width: 64, height: 32, orientation: 6,
+            properties: [
+                kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFModel: "iPhone 13"],
+                kCGImagePropertyExifDictionary: [
+                    kCGImagePropertyExifFocalLength: 5.1, kCGImagePropertyExifFocalLenIn35mmFilm: 26,
+                    kCGImagePropertyExifDateTimeOriginal: "2026:12:10 10:00:00",
+                ],
+                kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 43.7, kCGImagePropertyGPSLatitudeRef: "N"],
+            ])
+
+        let (_, output) = try await runStep(.init(), in: sandbox)
+        let source = try #require(CGImageSourceCreateWithURL(output.appending(path: "photo.jpg") as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+        let exif = try #require(properties[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        #expect(tiff[kCGImagePropertyTIFFMake] as? String == "Apple")
+        #expect(tiff[kCGImagePropertyTIFFModel] as? String == "iPhone 13")
+        #expect(exif[kCGImagePropertyExifFocalLength] as? Double == 5.1)
+        #expect(exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? Int == 26)
+        #expect(exif[kCGImagePropertyExifDateTimeOriginal] == nil)
+        #expect(properties[kCGImagePropertyGPSDictionary] == nil)
+        // The pixels are already upright.
+        #expect((properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
     }
 
     @Test func hlgVideoIsConvertedByHLGToSDR() async throws {
