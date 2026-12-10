@@ -163,3 +163,39 @@ struct TrainingRunTests {
         #expect(try store.datasetFingerprint() != before)
     }
 }
+
+/// M3 check: a run is reproducible from its saved config. Trains a project's dataset, then trains
+/// it again with the parameters read back from the first run's `run.json`, and compares the two
+/// runs. Writes both runs into the project's `runs/`, so give it a copy.
+///
+///     STUDIOCORE_BRUSH=/path/to/brush-cli STUDIOCORE_TRAIN_PROJECT=/path/to/project \
+///         [STUDIOCORE_TRAIN_STEPS=7000] swift test -c release --filter RealTrainingReproCheck
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_TRAIN_PROJECT"] != nil))
+struct RealTrainingReproCheck {
+    @Test func aRunIsReproducibleFromItsSavedConfig() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
+        let store = try ProjectStore.open(at: URL(filePath: try #require(environment["STUDIOCORE_TRAIN_PROJECT"])))
+        var parameters = Brush.Parameters()
+        parameters.iterations = Int(environment["STUDIOCORE_TRAIN_STEPS"] ?? "") ?? 7_000
+        parameters.evalSplitEvery = 8
+
+        let firstFolder = try await store.train(executable: executable, parameters: parameters)
+        let first = try ProjectStore.decoder().decode(
+            TrainingRun.self, from: Data(contentsOf: firstFolder.appending(path: TrainingRun.fileName)))
+        let secondFolder = try await store.train(executable: executable, parameters: first.parameters)
+        let second = try #require(try store.runs().first { $0.folder == secondFolder }?.run)
+
+        let finalPLY = "export_\(parameters.iterations).ply"
+        let identical = try Data(contentsOf: firstFolder.appending(path: finalPLY))
+            == Data(contentsOf: secondFolder.appending(path: finalPLY))
+        print("repro: \(first.evaluations) vs \(second.evaluations); final PLYs identical: \(identical)")
+        #expect(second.parameters == first.parameters)
+        #expect(second.trainerSHA256 == first.trainerSHA256)
+        #expect(second.dataset == first.dataset)
+        let firstPSNR = try #require(first.evaluations.last).psnr
+        let secondPSNR = try #require(second.evaluations.last).psnr
+        // Seeds 42 and 7 differed by 0.025 dB on truck in M0.
+        #expect(abs(firstPSNR - secondPSNR) <= 0.1)
+    }
+}
