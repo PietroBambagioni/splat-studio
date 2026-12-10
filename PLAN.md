@@ -172,14 +172,14 @@ Estimates assume full-time work.
 
 ### M3: training (~1 week)
 
-- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations). The app bundles brush-cli and starts runs from its Training view. Snapshots are `export_<step>.ply`, the step zero-padded to the width of the step count (`export_05000.ply` in a 30k run). IMG_2006 (247 images at 1920×1080) trains 30k steps in 17 min from the app.
+- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations). The app bundles brush-cli and starts runs from its Training view. Snapshots are `export_<step>.ply`, the step zero-padded to the width of the step count (`export_05000.ply` in a 30k run). IMG_2006 (247 images at 1920×1080) trains 30k steps in 17 min from the app, 7k steps in 3 min.
 - Few exposed parameters: iterations, SH degree. Done: steps, SH degree, and a switch that holds out every 8th image and scores it (off by default).
 - Live progress and preview, cancellation, multiple runs per project. Done: progress and elapsed time, Cancel, the project's runs listed with their score and duration. The snapshots are shown in M4.
 
 **Verify:**
 
 - Spike metrics reproduced within noise. Passed 2026-12-10 (`RealBrushSpikeCheck`): truck, 30k steps, seed 42, every 8th image held out: 26.20 dB PSNR, SSIM 0.898 in 25.0 min, against 26.18 dB, 0.897 and 24.9 min in M0.
-- Every run reproducible from its saved config.
+- Every run reproducible from its saved config. Not passed: a rerun applies the same settings, trainer and dataset, but Brush is not deterministic (three 7k-step runs of IMG_2006 with the same `run.json` settings: 35.42, 35.11 and 35.25 dB). What to require is P6 in `PENDING_DECISIONS.md`.
 
 ### M4: preview (~1 week)
 
