@@ -33,3 +33,36 @@ struct RealMediaChecks {
             """)
     }
 }
+
+/// Compares `ColmapModel` with COLMAP's own `model_analyzer` on a real model. Enabled only when
+/// the variable is set and COLMAP is installed:
+///
+///     STUDIOCORE_COLMAP_MODEL=/path/to/sparse/0 swift test --filter RealColmapModelCheck
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_COLMAP_MODEL"] != nil))
+struct RealColmapModelCheck {
+    @Test func matchesModelAnalyzer() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["STUDIOCORE_COLMAP_MODEL"])
+        let model = try ColmapModel.read(from: URL(filePath: path))
+
+        let analyzer = Process()
+        analyzer.executableURL = URL(filePath: "/opt/homebrew/bin/colmap")
+        analyzer.arguments = ["model_analyzer", "--path", path]
+        let pipe = Pipe()
+        analyzer.standardOutput = pipe
+        analyzer.standardError = pipe
+        try analyzer.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        analyzer.waitUntilExit()
+        func value(_ label: String) throws -> Double {
+            let line = try #require(output.split(separator: "\n").first { $0.contains("] \(label): ") })
+            return try #require(Double(line.split(separator: ": ").last!.replacing("px", with: "")))
+        }
+
+        #expect(Double(model.cameras.count) == (try value("Cameras")))
+        #expect(Double(model.images.count) == (try value("Registered images")))
+        #expect(Double(model.points.count) == (try value("Points")))
+        #expect(Double(model.images.map(\.observationCount).reduce(0, +)) == (try value("Observations")))
+        #expect(Double(model.points.map(\.trackLength).reduce(0, +)) == (try value("Observations")))
+        #expect(abs(model.meanReprojectionError - (try value("Mean reprojection error"))) < 1e-5)
+    }
+}
