@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-10: The mapper registers images with 10 inliers
+**Status:** decided
+**Context:** with P5's options (15 inliers, ratio 0.15), IMG_2006 split into 217-218 + 30-45 frames (87.4-87.9% of cameras within 5°/5%) on 10 of 16 geometric verifications of the same matches; P5 had been measured on a lucky draw. The split is at frames 61-78, where verified pairs have 15-60 inliers instead of hundreds, and `geometric_verifier`'s RANSAC is unseeded, so the inliers it keeps change per run. On a fixed database the mapper is deterministic (5 seeds, same result), and COLMAP's own sequential matching splits the same way: the GPU matcher is not the cause.
+**Decision:** `--Mapper.abs_pose_min_num_inliers 10` and `--Mapper.abs_pose_min_inlier_ratio 0.1`, with `max_reg_trials` still 5; `SfMStep` version 5. On 8 fresh verifications of IMG_2006: one model of 246-247 frames every time, 98.0-99.2% within 5°/5% (the old options split 7 of 8). No change elsewhere: truck exhaustive and sequential 251/251, train exhaustive and sequential 301/301, drjohnson and playroom exhaustive 99.6%. Mapping takes 54-96 s on IMG_2006 against 53-61 s. End to end (`RealSfMCheck`, release, `video/m2_2006_inliers10`): one model, 247 of 250 images, 0.77 px, 127 s; 244 of 247 (98.8%) within 5°/5%.
+**Alternatives:** triangulation angles at 1° (`tri_min_angle`, `filter_min_tri_angle`, default 1.5°): one model of 243 frames on 8 of 8, but drjohnson fell to 96.6%. Triangulating two-view tracks (`tri_ignore_two_view_tracks 0`, from COLMAP's FAQ): split a database that was whole. Merging the pieces with `model_merger`: failed. A fixed verification seed would make runs repeatable, not robust. Guided matching and DSP-SIFT with affine shape, Schönberger's advice for weak connectivity, change extraction and matching: not tried.
+**Sources:** [COLMAP FAQ](https://colmap.github.io/faq.html) (two-view tracks, more matches), [COLMAP group: preventing a model from splitting](https://groups.google.com/g/colmap/c/9BnW1CTdsWo); mapper runs on the `video/seqgpu_2006` and `video/p5_2006` databases, re-verified, plus the projects `video/p5_truck`, `video/sfm_check_truck_seq`, `video/holdout_train_exhaustive`, `video/seqgpu_train_sequential` and `video/fix_*`.
+
 ## 2026-12-10: Sequential matching runs on the GPU matcher too
 **Status:** decided (asked by Pietro)
 **Context:** COLMAP matches on the GPU only with CUDA, so `sequential_matcher` ran its CPU brute force: 18 of the 20 minutes of the pipeline on train (301 images), ~150 s on IMG_2006.

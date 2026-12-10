@@ -37,8 +37,8 @@ public enum SfMError: Error, Equatable, LocalizedError {
 /// Sparse reconstruction with COLMAP: SIFT features, matching, then the incremental mapper.
 ///
 /// The incremental mapper, not `global_mapper` (GLOMAP): rotation averaging flipped 80-100 truck
-/// cameras and folded IMG_2006 under exhaustive matching. The relaxed registration (15 inliers,
-/// ratio 0.15, 5 trials) keeps video in one model, where the defaults split IMG_2006 into three.
+/// cameras and folded IMG_2006 under exhaustive matching. The relaxed registration (10 inliers,
+/// ratio 0.1, 5 trials) keeps video in one model, where the defaults split IMG_2006 into three.
 ///
 /// Output: `images/<camera>/<frame>` (APFS clones of the selected frames, one folder and one
 /// COLMAP camera per `cameraFolder`), `database.db`, `sparse/<n>/`, `sfm.json` and `logs/`.
@@ -119,7 +119,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 4
+    public let version = 5
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -191,7 +191,7 @@ public struct SfMStep: PipelineStep {
         try await colmapRun("mapper", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
             "--output_path", sparse.path(percentEncoded: false),
-            "--Mapper.abs_pose_min_num_inliers", "15", "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+            "--Mapper.abs_pose_min_num_inliers", "10", "--Mapper.abs_pose_min_inlier_ratio", "0.1",
             "--Mapper.max_reg_trials", "5",
         ])
 
