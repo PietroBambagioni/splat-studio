@@ -88,7 +88,8 @@ struct SfMStepTests {
 /// are all imported (photos). Needs COLMAP; takes minutes.
 ///
 ///     STUDIOCORE_SFM_MEDIA=/path/to/video.mov STUDIOCORE_SFM_OUT=/path/to/new/folder \
-///         [STUDIOCORE_SFM_MATCHER=exhaustive] swift test --filter RealSfMCheck
+///         [STUDIOCORE_SFM_MATCHER=exhaustive] [STUDIOCORE_SFM_TARGET_FRAMES=1000] \
+///         [STUDIOCORE_SFM_CANDIDATES=4] swift test --filter RealSfMCheck
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["STUDIOCORE_SFM_OUT"] != nil))
 struct RealSfMCheck {
     @Test func reconstructsRealCapture() async throws {
@@ -108,7 +109,10 @@ struct RealSfMCheck {
         let start = clock.now
         let matcher = environment["STUDIOCORE_SFM_MATCHER"].flatMap(SfMStep.Matcher.init(rawValue:)) ?? .automatic
         let sfm = SfMStep(parameters: .init(matcher: matcher))
-        try await store.run([FramesStep(), BlurStep(), sfm, UndistortStep()]) { progress in
+        var framesParameters = FramesStep.Parameters()
+        if let value = environment["STUDIOCORE_SFM_TARGET_FRAMES"] { framesParameters.targetFrames = try #require(Int(value)) }
+        if let value = environment["STUDIOCORE_SFM_CANDIDATES"] { framesParameters.candidatesPerFrame = try #require(Int(value)) }
+        try await store.run([FramesStep(parameters: framesParameters), BlurStep(), sfm, UndistortStep()]) { progress in
             guard progress.step == .sfm || progress.step == .undistort else { return }
             stages.withLock { if $0.last != progress.stage { $0.append(progress.stage) } }
         }

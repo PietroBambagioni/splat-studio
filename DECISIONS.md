@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-14: IMG_2065 split into 8 models; denser frames and exhaustive matching join it
+**Status:** decided (experiment; defaults unchanged)
+**Context:** Pietro's room capture IMG_2065 (270 s, 4K HEVC portrait, fast in-place turns) with 500 frames, 2 candidates and automatic (sequential) matching gave 8 COLMAP models; the largest, 154 of 501 frames (71-170 s), went to Brush, which trained only that part of the room (2.45 M splats, many floaters). The breaks fall on the turns: median blur score of the kept frames 40-75 at 80-100 s and 150-160 s against 350-500 elsewhere, consecutive-frame inliers down from ~1800 to 140-340, some consecutive pairs with no match. Hand-merging with `model_merger` + `bundle_adjuster` joined only models that share images (1+4: 219 images, 0.55 px; 2+5: 179 images, 0.58 px); the two halves have zero verified pairs between them, so nothing can align them (COLMAP needs at least 3 common registered images).
+**Decision:** no change to the pipeline yet. `RealSfMCheck` takes `STUDIOCORE_SFM_TARGET_FRAMES` and `STUDIOCORE_SFM_CANDIDATES` so such runs can be repeated. With 1000 frames (3.7/s), 4 candidates and exhaustive matching: one model, 986 of 1001 images, 283,427 points, 0.67 px. The 15 missing frames are at 33 s, 86-89 s and 176 s, all on turns; the trajectory has no translation jump over 10x the median step except at 175.5 s (14x, across the missing frames). It is not cheap: 3 h 13 min end to end (extraction 2 min, GPU matching 55 min for 500k pairs at ~5600 SIFT features per image, verification 2 h 1 min, mapping 13 min, inside the 8-15 min estimated from drjohnson's 118 s scaled by observations). Exhaustive on 1000 frames cannot be the default; the next step is finding the cross-turn pairs cheaply (loop detection or vocab tree), and training on this model to see whether the floaters go.
+**Alternatives:** merging the 8 models (only possible where they share images, see above); registering the trained splats directly (see `reports/Unire splat da sessioni diverse.md`: only CUDA code exists, and it needs overlap).
+**Sources:** `video/camera` (Pietro's run), `video/merge_2065`, `video/exp_2065_1000x4_exh` and its log; COLMAP `alignment.cc` on `main`.
+
 ## 2026-12-10: What the Editor tab opens, saves and asks
 **Status:** decided
 **Context:** the Editor tab needed a list of files to open, a rule for unsaved edits, and a way to save that does not depend on SuperSplat's own menus.
