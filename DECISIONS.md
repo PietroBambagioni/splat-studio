@@ -16,6 +16,22 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-14: Brush parameters on IMG_2065 (1000 frames): refine every 1000 halves splats and time
+**Status:** decided (experiment; app defaults unchanged)
+**Context:** after the 1000-frame SfM of IMG_2065 joined the room into one model, Pietro asked to try other training parameters. The app run with defaults (all 986 images) ended with 4,520,117 splats, against 2,454,110 for the 154-image run of `video/camera`.
+**Decision:** four brush-cli runs on `video/exp_2065_1000x4_exh/dataset`, 30k steps, seed 42, every 8th image held out (`video/exp_2065_variants`):
+
+| run | change | PSNR | SSIM | splats | PLY | time |
+|---|---|---|---|---|---|---|
+| base | defaults | 25.69 | 0.908 | 4,547,780 | 1024 MB | 45 min |
+| refine1000 | `--refine-every 1000` | 25.66 | 0.904 | 2,135,250 | 481 MB | 23 min |
+| opac | `--opac-decay 0.008` | 25.65 | 0.907 | 3,806,766 | 857 MB | 41 min |
+| grow | `--growth-grad-threshold 0.004` | 25.66 | 0.906 | 2,755,784 | 621 MB | 32 min |
+
+PSNR differs by at most 0.04 dB, within the 0.025 dB that seeds 42 and 7 differed by in M0, so held-out quality is the same; `refine1000` gets it with half the splats in half the time. Brush's help says `refine-every` should be roughly the number of images needed to cover the scene, which the default 200 is far below for a 1000-frame room. Held-out views sit between training views, so PSNR says little about floaters seen from elsewhere; that needs a look in the editor. Not changed in the app until Pietro has looked: making `refine-every` follow the image count would change `Brush.Parameters` and the run records.
+**Alternatives:** none dropped yet; combining `refine1000` with `grow` not tried.
+**Sources:** `video/exp_2065_variants/*/train.log`, `summary.txt`; `brush-cli --help`.
+
 ## 2026-12-14: IMG_2065 split into 8 models; denser frames and exhaustive matching join it
 **Status:** decided (experiment; defaults unchanged)
 **Context:** Pietro's room capture IMG_2065 (270 s, 4K HEVC portrait, fast in-place turns) with 500 frames, 2 candidates and automatic (sequential) matching gave 8 COLMAP models; the largest, 154 of 501 frames (71-170 s), went to Brush, which trained only that part of the room (2.45 M splats, many floaters). The breaks fall on the turns: median blur score of the kept frames 40-75 at 80-100 s and 150-160 s against 350-500 elsewhere, consecutive-frame inliers down from ~1800 to 140-340, some consecutive pairs with no match. Hand-merging with `model_merger` + `bundle_adjuster` joined only models that share images (1+4: 219 images, 0.55 px; 2+5: 179 images, 0.58 px); the two halves have zero verified pairs between them, so nothing can align them (COLMAP needs at least 3 common registered images).
