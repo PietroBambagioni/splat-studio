@@ -16,6 +16,21 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-15: Depth supervision on IMG_2065 changes nothing measurable
+**Status:** decided (experiment; nothing changed in the app)
+**Context:** Pietro asked whether a LiDAR camera would give better splats. Depth maps help a trainer only if it has a depth loss: Brush has none on main (`d43bd1e`); PR #497 (open, conflicting) adds an L1 loss on inverse depth from float32 TIFFs in `depth/`, with the depth blending weights detached so it moves positions only. No Metal trainer has one (OpenSplat, msplat, MetalSplat lists it as out of scope); gsplat, DN-Splatter and LichtFeld Studio need CUDA. Before any LiDAR capture, the test was whether depth helps at all, with monocular depth standing in for LiDAR.
+**Decision:** PR #497 merged by hand onto Brush main in `spike/tools/src/brush-depth` (local commit `f626ea1`, binary in `spike/tools/brush-depth-f626ea1`): the backward ported to the `bwd` module that #517 moved, the image loss fed the first 4 of the 5 rendered channels. Brush's tests pass, plus one added: a splat at distance 5 renders depth 5.000 and a farther target pulls it away. `spike/scripts/mono_depth.py` writes Depth Anything V2 Large maps (MPS, 627 s for 986 frames) aligned per image to the SfM points by scale and offset on inverse depth (graphdeco's `make_depth_scale.py`): median error on the sparse points 3.1%, p90 7%; the 7 maps above 15% (all on turns) and 3 frames with under 20 points have no map. Weight 0.07 is gsplat's `depth_lambda` 0.01 times its scene scale (1.1 × 6.34, the cameras' extent in model units); 0.7 is ten times that. Same settings as `refine1000` otherwise (`video/exp_2065_depth`):
+
+| run | PSNR | SSIM | splats | far share | time |
+|---|---|---|---|---|---|
+| refine1000 | 25.66 | 0.9036 | 2,135,250 | 9.03% | 23 min |
+| depth 0.07 | 25.63 | 0.9036 | 2,139,668 | 9.05% | 29 min |
+| depth 0.7 | 25.69 | 0.9038 | 2,136,553 | 9.66% | 29 min |
+
+"Far share" (`spike/scripts/floater_proxy.py`) is the share of splats with opacity above 0.5 farther than 10 SfM point spacings (0.10 units) from any SfM point; it does not read the depth maps. On the earlier runs it was 23.6% (base), 25.5% (opac), 21.8% (grow), so it tracks the floaters `refine1000` removed. Depth moved none of the measures beyond seed noise and costs 25% more time. Wider changes were not tried, because every measure was flat: a schedule decaying the weight as 3DGS does, a weight above 0.7. For this capture a LiDAR would help the poses (ARKit tracking through the turns), not the splats; better capture (walking the perimeter instead of turning in place) remains the cheaper fix. The proxy cannot see floaters in front of textureless walls, where SfM has no points; the exports are there for a look in the editor.
+**Alternatives:** porting a depth loss into msplat (Metal code of our own, more work than the PR); the PR's `--estimate-metric-scale` (one global scale; unneeded with per-image alignment). Depth Anything V2 Large is CC-BY-NC 4.0 (Small is Apache 2.0): fine in `spike/`, a pending decision before the product.
+**Sources:** https://github.com/ArthurBrussee/brush/pull/497; gsplat `examples/simple_trainer.py` (`depth_lambda`, `scene_scale`); graphdeco-inria/gaussian-splatting `utils/make_depth_scale.py`; https://huggingface.co/depth-anything/Depth-Anything-V2-Large-hf; `video/exp_2065_depth/{summary.txt,depth_fit.tsv,*/train.log}`.
+
 ## 2026-12-14: Brush parameters on IMG_2065 (1000 frames): refine every 1000 halves splats and time
 **Status:** decided (experiment; app defaults unchanged)
 **Context:** after the 1000-frame SfM of IMG_2065 joined the room into one model, Pietro asked to try other training parameters. The app run with defaults (all 986 images) ended with 4,520,117 splats, against 2,454,110 for the 154-image run of `video/camera`.
