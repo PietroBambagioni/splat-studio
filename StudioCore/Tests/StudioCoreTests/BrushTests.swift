@@ -22,12 +22,24 @@ struct BrushTests {
         let noEval = try Brush.arguments(
             dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"), parameters: parameters)
         #expect(!noEval.contains("--eval-split-every"))
+        #expect(!noEval.contains("--refine-every"))  // Brush's own default
+        parameters.refineEvery = 1000
+        let refined = try Brush.arguments(
+            dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"), parameters: parameters)
+        #expect(refined.suffix(2) == ["--refine-every", "1000"])
+    }
+
+    @Test func runsSavedBeforeRefineEveryStillDecode() throws {
+        let saved = #"{"exportEvery": 1000, "iterations": 30000, "seed": 42, "shDegree": 3}"#
+        let parameters = try JSONDecoder().decode(Brush.Parameters.self, from: Data(saved.utf8))
+        #expect(parameters.refineEvery == nil)
+        #expect(parameters.iterations == 30000)
     }
 
     @Test func invalidParametersThrow() {
         let cases: [(inout Brush.Parameters) -> Void] = [
             { $0.iterations = 0 }, { $0.shDegree = 4 }, { $0.shDegree = -1 }, { $0.exportEvery = 0 },
-            { $0.evalSplitEvery = 1 },
+            { $0.evalSplitEvery = 1 }, { $0.refineEvery = 0 },
         ]
         for change in cases {
             var parameters = Brush.Parameters()

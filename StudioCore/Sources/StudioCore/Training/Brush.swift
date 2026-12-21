@@ -7,7 +7,7 @@ public enum BrushError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidParameters:
-            "Training needs at least one step, an export interval of at least one step, SH degree 0-3, and test views every 2 or more images."
+            "Training needs at least one step, an export interval and a refine interval of at least one step, SH degree 0-3, and test views every 2 or more images."
         }
     }
 }
@@ -23,6 +23,9 @@ public enum Brush {
         public var exportEvery = 1_000
         /// Every nth image is held out and scored after the last step; nil trains on all images.
         public var evalSplitEvery: Int?
+        /// Steps between refinements, where Brush grows and prunes splats; nil keeps Brush's default,
+        /// 200. Brush advises about the number of images it takes to cover the scene (see `DECISIONS.md`).
+        public var refineEvery: Int?
 
         public init() {}
     }
@@ -38,7 +41,7 @@ public enum Brush {
 
     static func arguments(dataset: URL, output: URL, parameters: Parameters) throws -> [String] {
         guard parameters.iterations > 0, parameters.exportEvery > 0, (0...3).contains(parameters.shDegree),
-              (parameters.evalSplitEvery ?? 2) >= 2
+              (parameters.evalSplitEvery ?? 2) >= 2, (parameters.refineEvery ?? 1) >= 1
         else { throw BrushError.invalidParameters }
         var arguments = [
             dataset.path(percentEncoded: false),
@@ -48,6 +51,9 @@ public enum Brush {
         ]
         if let every = parameters.evalSplitEvery {
             arguments += ["--eval-every", String(parameters.iterations), "--eval-split-every", String(every)]
+        }
+        if let every = parameters.refineEvery {
+            arguments += ["--refine-every", String(every)]
         }
         return arguments
     }
