@@ -153,6 +153,17 @@ final class ProjectModel {
         manifest = await store.manifest
     }
 
+    /// Deletes a source's copy and its record.
+    func removeSource(_ source: SourceFile) async {
+        guard !isBusy else { return }
+        do {
+            try await store.removeSource(path: source.path)
+        } catch {
+            errorMessage = "Cannot remove \(URL(filePath: source.path).lastPathComponent): \(message(for: error))"
+        }
+        manifest = await store.manifest
+    }
+
     /// Runs the pipeline up to `last`. Unchanged steps are skipped by their fingerprint, so
     /// applying new overrides reruns blur and whatever follows it.
     func run(through last: StepID) {

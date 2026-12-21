@@ -71,6 +71,8 @@ struct ProjectView: View {
 private struct SourcesPanel: View {
     let model: ProjectModel
     @Binding var choosingSources: Bool
+    /// The source waiting for the user to confirm its removal.
+    @State private var removal: SourceFile?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -92,12 +94,27 @@ private struct SourcesPanel: View {
                         Spacer()
                         Text(source.size, format: .byteCount(style: .file)).foregroundStyle(.secondary)
                     }
+                    .contextMenu {
+                        Button("Remove from Project…") { removal = source }
+                            .disabled(model.isBusy)
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([model.root.appending(path: source.path)])
+                        }
+                    }
                 }
                 .listStyle(.bordered)
             }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .confirmationDialog(
+            "Remove \(removal.map { URL(filePath: $0.path).lastPathComponent } ?? "the source") from the project?",
+            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal
+        ) { source in
+            Button("Remove", role: .destructive) { Task { await model.removeSource(source) } }
+        } message: { _ in
+            Text("Its copy in source/ is deleted; the file it was imported from is not touched. The pipeline then runs again from the frames.")
+        }
     }
 }
 
