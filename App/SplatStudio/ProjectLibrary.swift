@@ -39,11 +39,7 @@ final class ProjectLibrary {
 
     func open(_ url: URL) {
         let url = Self.normalized(url.path(percentEncoded: false))
-        guard current?.root != url else { return }
-        guard current?.isBusy != true else {
-            errorMessage = "Wait for \(current?.manifest.name ?? "the project") to finish, or cancel it, before switching."
-            return
-        }
+        guard current?.root != url, canSwitch() else { return }
         Task { await load(url) { try ProjectStore.open(at: url) } }
     }
 
@@ -53,6 +49,7 @@ final class ProjectLibrary {
     }
 
     func chooseNew() {
+        guard canSwitch() else { return }
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.prompt = "Create"
@@ -71,6 +68,15 @@ final class ProjectLibrary {
         panel.canChooseDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(url)
+    }
+
+    /// Whether another project can replace the current one. A job left running in a project that
+    /// is no longer shown could not be cancelled, and opening that project again would put a second
+    /// store on its folder while the job still writes there.
+    private func canSwitch() -> Bool {
+        guard current?.isBusy == true else { return true }
+        errorMessage = "Wait for \(current?.manifest.name ?? "the project") to finish, or cancel it, before switching."
+        return false
     }
 
     private func load(_ url: URL, _ makeStore: () throws -> ProjectStore) async {
