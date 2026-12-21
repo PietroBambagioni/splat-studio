@@ -5,6 +5,8 @@ public enum ProjectError: Error, Equatable {
     case alreadyExists(path: String)
     case unsupportedSchemaVersion(Int)
     case sourceExists(name: String)
+    /// Neither a video nor a photo.
+    case unsupportedSource(name: String)
     case missingSource(path: String)
     case noSources
     /// The steps passed to `run` are not a prefix of the pipeline in `StepID` order.
@@ -75,10 +77,12 @@ public actor ProjectStore {
     }
 
     /// Copies a video or photo into `source/` (an APFS clone on the same volume) and records
-    /// its size, modification time and SHA-256.
+    /// its size, modification time and SHA-256. Other files are refused: the frames step would fail
+    /// on them at every run.
     @discardableResult
     public func importSource(at url: URL) throws -> SourceFile {
         guard !isRunning else { throw ProjectError.pipelineBusy }
+        guard SourceKind(url) != nil else { throw ProjectError.unsupportedSource(name: url.lastPathComponent) }
         let relativePath = "\(Self.sourceDirectory)/\(url.lastPathComponent)"
         let destination = root.appending(path: relativePath)
         guard !manifest.sources.contains(where: { $0.path == relativePath }),
@@ -95,6 +99,20 @@ public actor ProjectStore {
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
+    }
+
+    /// Deletes a source's copy in `source/` and its record; the file it was imported from is not
+    /// touched. The pipeline then starts again from the frames step.
+    public func removeSource(path: String) throws {
+        guard !isRunning else { throw ProjectError.pipelineBusy }
+        guard manifest.sources.contains(where: { $0.path == path }) else { throw ProjectError.missingSource(path: path) }
+        // The file goes first: the frames step reads every file in `source/`, so a file left behind
+        // without its record would still be extracted.
+        let url = root.appending(path: path)
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            try FileManager.default.removeItem(at: url)
+        }
+        try update { $0.sources.removeAll { $0.path == path } }
     }
 
     /// Checks every source against the manifest and returns the fingerprint of all sources.

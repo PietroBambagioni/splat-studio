@@ -21,6 +21,24 @@ public struct FrameIndex: Codable, Equatable, Sendable {
     public var frames: [Frame]
 }
 
+/// What a source file is, by its extension: the frames step extracts frames from videos and
+/// normalizes photos, and nothing else can be imported.
+enum SourceKind {
+    case video
+    case photo
+
+    init?(_ url: URL) {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return nil }
+        if type.conforms(to: .movie) {
+            self = .video
+        } else if type.conforms(to: .image) {
+            self = .photo
+        } else {
+            return nil
+        }
+    }
+}
+
 public enum FramesError: Error, Equatable {
     case invalidParameters
     case unsupportedSource(name: String)
@@ -70,14 +88,14 @@ public struct FramesStep: PipelineStep {
         for url in try FileManager.default.contentsOfDirectory(
             at: input, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
         ).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let type = UTType(filenameExtension: url.pathExtension)
-            if type?.conforms(to: .movie) == true {
+            switch SourceKind(url) {
+            case .video:
                 let duration = try await AVURLAsset(url: url).load(.duration)
                 guard duration.seconds > 0 else { throw FramesError.emptyVideo(name: url.lastPathComponent) }
                 videos.append((url, duration))
-            } else if type?.conforms(to: .image) == true {
+            case .photo:
                 photos.append(url)
-            } else {
+            case nil:
                 throw FramesError.unsupportedSource(name: url.lastPathComponent)
             }
         }
