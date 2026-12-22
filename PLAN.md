@@ -164,7 +164,7 @@ Estimates assume full-time work.
 - Progress parsed from stdout, cancellation of the whole process group. Done: `ToolRunner` (SIGTERM to the group, SIGKILL after 5 s), progress per stage in the app.
 - Diagnostics: share of registered images, number of models, mean reprojection error. Done: `ColmapModel` reads the binary model (same numbers as `model_analyzer`), `colmap/sfm.json`, summary in the app.
 - Sparse point cloud and camera frusta in the preview (M4).
-- Follow-up, approved by Pietro on 2026-12-22: SIFT extraction and bundle adjustment on Metal, steps in `METAL_PORT.md`. SIFT is our own code in StudioCore; the app ships its own COLMAP build with a changed Ceres (decided after spike C1); whether bundle adjustment still goes to Metal is in `PENDING_DECISIONS.md`.
+- Follow-up, approved by Pietro on 2026-12-22: SIFT extraction and bundle adjustment on Metal, steps in `METAL_PORT.md`. SIFT is our own code in StudioCore; the app ships its own COLMAP build with a changed Ceres (decided after spike C1); bundle adjustment on Metal is postponed until the app is used on longer videos (`DECISIONS.md`).
 - Follow-up, approved by Pietro on 2026-12-22: geometric verification on Metal in place of `geometric_verifier`, and a fused matching kernel. Done: `GeometricVerifier` and `GPUMatcher`, see `METAL_MATCHING.md`.
 
 **Verify:**
@@ -175,8 +175,8 @@ Estimates assume full-time work.
 - GPU matcher vs COLMAP CPU brute force on the same database: at least 99% of the CPU matches reproduced, and at least 10× faster. Passed 2026-12-10: 100% reproduced, none extra, 21× faster (`RealGPUMatcherCheck`, 100 IMG_2006 frames).
 - Follow-up, matching and verification on Metal. Passed 2026-12-22: the matches of IMG_2065 are those of the previous matcher bit for bit (32,188 pairs) and 100% of COLMAP's on IMG_2006; no pair with 25 or more inliers differs from COLMAP's verification on the three scenes (`RealVerifierCheck`); cameras within 5° and 5%: IMG_2065 984 of 986, IMG_2006 246 of 246 on 8 of 8 seeds, truck 251 of 251.
 - Follow-up, SIFT on Metal (S5), on truck, IMG_2006 and IMG_2065 against COLMAP's CPU SIFT: at least 99% of COLMAP's keypoints have a Metal keypoint within 0.5 px; registered images within 1%; at least 99% of the cameras within 5° and 5%; mean reprojection error within 0.02 px; extraction of the 1000 frames at least 4× faster. Passed 2026-12-22 on all three: at most 4 keypoints missing of 5.6 million, the same number of registered images, 99.2-100% of the cameras, errors within 0.01 px, extraction 8.6× faster.
-- Follow-up, bundle adjustment on Metal, spike (C2, go or stop), on problems exported from IMG_2065 and truck: final cost within 0.1% of Ceres, at least 99% of the cameras within 5° and 5%, at least 3× faster than Ceres.
-- Follow-up, bundle adjustment on Metal, end to end (C4): the S5 thresholds against the model made with Ceres, and the mapper at least 2× faster on IMG_2065.
+- Postponed: follow-up, bundle adjustment on Metal, spike (C2, go or stop), on problems exported from IMG_2065 and truck: final cost within 0.1% of Ceres, at least 99% of the cameras within 5° and 5%, at least 3× faster than Ceres.
+- Postponed: follow-up, bundle adjustment on Metal, end to end (C4): the S5 thresholds against the model made with Ceres, and the mapper at least 2× faster on IMG_2065.
 
 ### M3: training (~1 week)
 

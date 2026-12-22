@@ -16,6 +16,12 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Bundle adjustment on Metal waits for longer videos
+**Status:** postponed by Pietro; it stays in the plan
+**Context:** part 2 of `METAL_PORT.md` ports Caspar, COLMAP's CUDA bundle adjuster, to Metal. After the changes in our COLMAP build, global bundle adjustment takes about 28 of the 239 s of SfM on the 1001 frames of IMG_2065. The agent recommended stopping it.
+**Decision:** C2-C5 are not started now, and are looked at again when the app is used on videos with more frames than IMG_2065, where global bundle adjustment weighs more.
+**To measure then, before C2:** the share of global bundle adjustment on such a video. Above 1000 images COLMAP leaves the direct solver for the iterative one, which our changes do not cover: on the 986 images of IMG_2065 it was slower than Accelerate. Raising that limit is an option of the CPU solver and comes before a port.
+
 ## 2026-12-22: The app ships its own COLMAP, with everything it needs inside
 **Status:** approved by Pietro ("facciamo una build nostra di colmap, metti tutto dentro l'app congelata")
 **Context:** spike C1 made the mapper faster with changes inside Ceres. Homebrew's COLMAP could load a changed Ceres, but one more change is in COLMAP itself: before every bundle adjustment, local ones included, it verifies the whole reconstruction, about 2,000 times on IMG_2065.

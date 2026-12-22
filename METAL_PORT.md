@@ -1,7 +1,7 @@
 # SIFT extraction and bundle adjustment on Metal
 
 **Status:** approved by Pietro on 2026-12-22 as a follow-up of M2, with route A for SIFT; part 1 is
-in the product, on `feat/m2-metal-sift`. The mapper got faster on the CPU instead, in our own COLMAP build (`tools/colmap/`); whether part 2 stops is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
+in the product, on `feat/m2-metal-sift`. The mapper got faster on the CPU instead, in our own COLMAP build (`tools/colmap/`); part 2 is postponed until the app is used on longer videos (`DECISIONS.md`). The spikes (S1, S2, C0-C2)
 live in `spike/` and need no approval.
 
 COLMAP's GPU code is CUDA only, so on this Mac it extracts SIFT, verifies pairs and solves bundle
@@ -189,7 +189,7 @@ be C++ with [metal-cpp](https://developer.apple.com/metal/cpp/) (Apple, Apache-2
    on IMG_2065. If this removes most of the bundle adjustment time, part 2 stops, and the question
    becomes whether to ship our build for that alone. **Done on 2026-12-22:** with two more changes inside
    Ceres, bundle adjustment goes from 131 to 59 s and the mapper from 240 to 175 s, on Homebrew's COLMAP.
-   Whether part 2 stops here is in `PENDING_DECISIONS.md`.
+   Part 2 is postponed here (`DECISIONS.md`): C2-C5 wait for videos longer than IMG_2065.
 3. **C2, spike: one variant on Metal.** The runtime and the generator for SIMPLE_RADIAL with every
    parameter free (the BASE variant), a standalone solver, and bundle adjustment problems exported from
    our IMG_2065 model (984 images, 281k points) and from truck. Kernels checked on random inputs against
