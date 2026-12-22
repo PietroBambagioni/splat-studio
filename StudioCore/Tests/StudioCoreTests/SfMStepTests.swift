@@ -8,7 +8,6 @@ struct SfMStepTests {
     @Test func progressFromCOLMAPLogLines() throws {
         // Lines as COLMAP 4.2.1 prints them with --log_color 0.
         let cases: [(String, String, Double?)] = [
-            ("I20261210 00:52:41.1 0x16b913000 pairing.cc:996] Processing batch [3/10]", "Verifying matches", 0.2),
             ("I20261210 09:10:00.1 0x1 incremental_pipeline.cc:620] Registering image #99 (num_reg_frames=87)", "Mapping", 87.0 / 250),
         ]
         for (line, stage, fraction) in cases {
@@ -17,7 +16,6 @@ struct SfMStepTests {
             #expect(parsed.fraction == fraction)
         }
         #expect(SfMStep.progress(in: "feature_extraction.cc:568] Processing file [1/250]", images: 250) == nil)
-        #expect(SfMStep.progress(in: "Processing batch [3/0]", images: 250) == nil)
         #expect(SfMStep.progress(in: "incremental_pipeline.cc:620] Registering image #1 (num_reg_frames=2)", images: 0) == nil)
     }
 

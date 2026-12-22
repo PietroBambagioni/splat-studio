@@ -92,27 +92,44 @@ struct GPUMatcherTests {
         #expect(try run(.init()) == reference)
     }
 
-    @Test func blocksSmallerThanTheImageListGiveTheSameMatches() throws {
-        // At most ~1.2 following images per block.
-        var options = GPUMatcher.Options()
-        options.maxMatrixElements = 300 * 300
-        #expect(try run(options) == expected(minMatches: 15))
+    @Test func smallBatchesGiveTheSameMatches() throws {
+        // From a couple of pairs per batch down to one, smaller than any pair.
+        for products in [100_000, 1] {
+            var options = GPUMatcher.Options()
+            options.productsPerBatch = products
+            #expect(try run(options) == expected(minMatches: 15))
+        }
     }
 
-    @Test func pairsLargerThanABlockAreMatchedAlone() throws {
-        // COLMAP's SIFT gives up to two descriptors per keypoint: 15061 on a 263-photo scene, whose
-        // pairs overflow the default budget.
+    @Test(arguments: [1, 31, 32, 33, 64])
+    func imagesOfAnySizeAreMatchedWhole(count: Int) throws {
+        // The kernel works on blocks of 32 rows: every row counts, and none of the padding does.
+        let images = syntheticDescriptors(counts: [count, 70, count], copies: 70, seed: 3)
         var options = GPUMatcher.Options()
-        options.maxMatrixElements = 100 * 100
-        #expect(try run(options) == expected(minMatches: 15))
+        options.minMatches = 1
+
+        let results = try GPUMatcher(options: options).matchExhaustive(images)
+
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            let found = results.first { $0.a == images[a].imageID && $0.b == images[b].imageID }?.matches ?? []
+            #expect(found == referenceMatches(images[a], images[b]))
+        }
     }
 
     @Test func progressCountsPairs() throws {
-        // Image i is matched against the images after it: 3, 2, 1 and 0 pairs of 6.
+        // One pair per batch: 6 pairs of 4 images.
         let images = syntheticDescriptors(counts: [20, 20, 20, 20], copies: 0, seed: 1)
+        var options = GPUMatcher.Options()
+        options.productsPerBatch = 1
         var fractions: [Double] = []
-        _ = try GPUMatcher().matchExhaustive(images) { fractions.append($0) }
-        #expect(fractions == [3.0 / 6, 5.0 / 6, 1, 1])
+        _ = try GPUMatcher(options: options).matchExhaustive(images) { fractions.append($0) }
+        #expect(fractions == (1...6).map { Double($0) / 6 })
+    }
+
+    @Test func imagesWithoutFeaturesGiveNoMatches() throws {
+        let images = syntheticDescriptors(counts: [0, 0], copies: 0, seed: 1)
+        #expect(try GPUMatcher().matchExhaustive(images).isEmpty)
+        #expect(try GPUMatcher().matchExhaustive([]).isEmpty)
     }
 
     @Test func stopsWhenCancelled() async throws {

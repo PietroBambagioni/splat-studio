@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: The SIFT and the verification branches are merged: `SfMStep` version 9
+**Status:** done at Pietro's request, on `feat/m2-metal-sfm`
+**Context:** two sessions changed `SfMStep` side by side, `feat/m2-metal-sift` (extraction) and `feat/m2-metal-verifier` (matching and verification), and both raised it from version 7 to 8.
+**Decision:** version 9: outputs of the two versions 8 differ, and neither may pass for the merged step's. Extraction, matching and verification run on the GPU; COLMAP imports the images, maps and undistorts. `progress(in:)` reads only the mapper's lines now.
+**Checked:** all tests; a project with four cameras (26 of 26 cameras as before the merge); cancelling during extraction and running again; IMG_2006: 245 of 250 images in the step's run and 247 in two repeats of its mapper, 245 of 247 and 247 of 247 cameras within 5°/5%.
+**Open:** on IMG_2006 the mapper takes 42-56 s with the new verifier's geometries and 29-30 s with `geometric_verifier`'s, quiet machine, same images: it runs 33-41 global bundle adjustments instead of 21-29. Verification itself saves about 4 s there, so 250 frames come out slower; on the 1000 frames of IMG_2065 it saves 4 minutes. With the changed Ceres of spike C1 the same mapper takes 24-30 s. Not explained yet; more pairs are labelled planar or panoramic (360 against 265).
+
 ## 2026-12-22: Spikes C0 and C1: the mapper's bundle adjustment was waiting on locks
 **Status:** measured; what to ship is in `PENDING_DECISIONS.md`
 **Context:** C0 and C1 of `METAL_PORT.md` ask where the mapper's bundle adjustment spends its time and whether Ceres on Accelerate removes most of it, before Caspar is ported to Metal.
@@ -117,6 +124,28 @@ Several extractors share the GPU with `--FeatureExtraction.gpu_index 0,0,0,0`. A
 **Decision:** go on with S3. It has to keep several frames in flight: with one, the port is 2× faster than the CPU, below the 4× of the check. S4 creates COLMAP's rows with `feature_importer`.
 **Alternatives:** writing COLMAP's rows ourselves: not needed at 7 s.
 **Sources:** the runs above; [kryuchenko/colmap-metal](https://github.com/kryuchenko/colmap-metal). The reconstructions ran under `nice` with other jobs on the machine, so their stage times are not recorded.
+## 2026-12-22: StudioCore is optimized in Debug builds too
+**Status:** decided
+**Context:** the app is run from Debug builds. There the verifier's refinement, plain Swift arithmetic, was still at half of the 32,188 pairs of IMG_2065 after 5 minutes, slower than COLMAP; in release it takes 3 s. Seen by Pietro in the app: the checks had all been timed in release.
+**Decision:** `-O` for the `StudioCore` target in Debug (`unsafeFlags`, which SwiftPM allows in a local package). The same pairs take 2.9 s in a Debug test build and 4 s in the app. The app's own code and the other targets stay unoptimized. Stepping through StudioCore in the debugger gets harder: remove the flag for that.
+**Alternatives:** running the app from Release builds, which loses the `-openProject` test arguments and changes everyone's commands; a separate optimized target for the arithmetic, more structure for the same effect.
+**Sources:** `sample` on the running app: almost all the time in `normalEquations`.
+
+## 2026-12-22: Matches are verified on the GPU, without `geometric_verifier`
+**Status:** approved by Pietro (route C of `METAL_MATCHING.md`; the agent recommended fewer trials first)
+**Context:** verification took 4.1-6.3 min on 1000 frames, 88% of it on pairs without a geometry, where COLMAP runs all 10,000 trials of a double-precision 6-point solver.
+**Decision:** `GeometricVerifier` replaces COLMAP's command, `SfMStep` version 8. Metal draws and scores the samples in float32 (7-point fundamental matrices, 4-point homographies); the CPU refines the best ones in double precision as COLMAP's models and takes COLMAP's decisions. IMG_2065: 3.1 s instead of 246 s, 984 of 986 cameras in place; IMG_2006 whole on 8 of 8 seeds; truck 251 of 251. Runs are now repeatable.
+**Parameters chosen from data,** on IMG_2065 with the exhaustive model's poses as judge (`spike/scripts/pair_truth.py`), then checked on IMG_2006 and truck: 16 candidates refined for a weak pair (4 lost 225 pairs, 16 lost 93, COLMAP against itself 83), 4 once a pair has 30 inliers (2.9 s instead of 7.9 with the same pairs), and no estimated focal below a quarter of the image size (without it 222 wrong pairs instead of 58). Four times the trials or twice the candidates add 22-45 right pairs, all weak, and 8-9 wrong ones: not adopted.
+**Acceptance:** first set at 99% of COLMAP's pairs, which COLMAP itself misses on truck (1.2-1.9% change between two runs). Now no pair with 25 or more inliers may differ, and the totals must agree within 2%.
+**Alternatives:** `--TwoViewGeometry.max_num_trials 2000` (71 s, one line); a GPU filter before COLMAP (about 45 s; `spike/scripts/pair_filter.py`); COLMAP's own solvers in Metal (31×31 elimination and a degree-15 polynomial, not feasible in float32).
+**Sources:** `METAL_MATCHING.md`.
+
+## 2026-12-22: The GPU matcher runs one fused kernel
+**Status:** approved by Pietro
+**Context:** matching was the longest stage left before the mapper: 4.5 min on 1000 frames with the loop pass. `GPUMatcher` computed A·Bᵀ and B·Aᵀ, stored both and read them back, one pair at a time for loop pairs.
+**Decision:** one kernel multiplies blocks of 32 × 32 descriptors with `simdgroup_matrix` and keeps the best two products per row; the second direction runs only for the features the first one chose. Any set of pairs goes into one dispatch. Same matches bit for bit, 106 s on 1000 frames with the loop pass. `Options.maxMatrixElements` is replaced by `productsPerBatch`. Supersedes "GPU matcher on MPSMatrixMultiplication and a top-2 kernel".
+**Alternatives:** descriptors kept as uint8 and converted in threadgroup memory (2.4 against 2.9 TFLOPS); fast math (no gain); plain dot products as in kryuchenko/colmap-metal (0.44 TFLOPS).
+**Sources:** `METAL_MATCHING.md`.
 
 ## 2026-12-22: SIFT and bundle adjustment on Metal enter M2; SIFT is our own code
 **Status:** approved by Pietro
@@ -468,7 +497,7 @@ The relaxed incremental mapper is never worse, and it is right wherever the auto
 **Sources:** [COLMAP FAQ on shared intrinsics](https://colmap.github.io/faq.html), [COLMAP tutorial: a camera is a lens and zoom setting](https://colmap.readthedocs.io/en/latest/tutorial.html), [Semantic Validation in SfM](https://arxiv.org/pdf/2304.02420); COLMAP 4.2.1 `image_reader.cc` and `bitmap.cc`.
 
 ## 2026-12-10: GPU matcher on MPSMatrixMultiplication and a top-2 kernel
-**Status:** decided
+**Status:** superseded by "The GPU matcher runs one fused kernel"
 **Context:** the M2 GPU matcher (`PLAN.md`, SfM under open decisions) ports `spike/scripts/gpu_match.py` to Metal. Options for the descriptor products: `MPSMatrixMultiplication`, MPSGraph, a fused kernel (product and running top-2 without writing the similarity matrix), Metal 4 tensor ops.
 **Decision:** `MPSMatrixMultiplication` in float32 (exact for uint8 SIFT), computing both A·Bᵀ and B·Aᵀ so that both best-match searches read columns, which adjacent threads read at adjacent addresses. A Metal kernel then takes best and second best per column and applies COLMAP's thresholds; the shader is compiled with `mathMode = .safe` so `acos` at the thresholds agrees with COLMAP. Mutual check on the CPU. One image is matched against as many following images as fit two fixed 512 MiB buffers. That bounds memory, the prototype's lesson, and gives fixed shapes, so nothing recompiles. Pairs with fewer than 15 matches are dropped, as COLMAP does. SQLite through the system `SQLite3` module. `SfMStep`'s exhaustive matcher now runs it, writes the `matches` table and calls `colmap geometric_verifier`.
 **Results:** on 100 IMG_2006 frames (4,950 pairs, 141k features), all 260,053 of COLMAP's CPU brute-force matches are reproduced, with none extra. Matching takes 2.4 s, against 52 s for COLMAP's CPU matching alone (21×) and 60 s with verification. Verifying the same raw matches takes 4 s. 2.25 of the 2.41 s are GPU time, so the CPU side does not matter. On the 250 frames, the whole pipeline takes 163 s instead of 238 s with sequential CPU matching: GPU matching and writing ~32 s, verification 37 s, mapping ~50 s. Both runs registered the same 247 images; this one has 35,272 points and 0.87 px, against 31,751 points and 0.78 px.
