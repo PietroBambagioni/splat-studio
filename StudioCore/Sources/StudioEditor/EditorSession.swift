@@ -5,6 +5,7 @@ public enum EditorError: Error, Equatable, LocalizedError {
     case missingFile(String)
     case loadTimedOut
     case busy
+    case exportNotStarted
     case unexpectedResult
 
     public var errorDescription: String? {
@@ -12,6 +13,7 @@ public enum EditorError: Error, Equatable, LocalizedError {
         case .missingFile(let path): "\(path) is not in the project."
         case .loadTimedOut: "The editor did not finish loading the files."
         case .busy: "The editor is still exporting."
+        case .exportNotStarted: "The editor finished the export without writing a file."
         case .unexpectedResult: "The editor returned an unexpected result."
         }
     }
@@ -36,8 +38,11 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
     private let handler: EditorSchemeHandler
     private let project: URL
     private var navigation: CheckedContinuation<Void, any Error>?
-    /// The export `exportPLY` waits for, and its download once it starts.
-    private var export: (destination: URL, finished: CheckedContinuation<Void, any Error>, download: WKDownload?)?
+    /// The export `exportPLY` waits for, and its download once it starts. The token tells a late
+    /// timeout of an earlier export from the current one.
+    private var export: (
+        token: UUID, destination: URL, finished: CheckedContinuation<Void, any Error>, download: WKDownload?
+    )?
     /// Downloads SuperSplat started on its own, with where they are written.
     private var otherDownloads: [ObjectIdentifier: URL] = [:]
 
@@ -121,19 +126,26 @@ public final class EditorSession: NSObject, WKNavigationDelegate, WKDownloadDele
         try await call("window.studioUnsaved = false")
     }
 
-    /// Writes layer `id`, without its deleted splats, as a binary PLY at `destination`.
-    public func exportPLY(layer id: Int, to destination: URL) async throws {
+    /// Writes layer `id`, without its deleted splats, as a binary PLY at `destination`. Fails if
+    /// SuperSplat's export returns and no download has started `startTimeout` later: nothing else
+    /// would end the wait, and the editor would stay busy.
+    public func exportPLY(layer id: Int, to destination: URL, startTimeout: Duration = .seconds(10)) async throws {
         guard export == nil else { throw EditorError.busy }
+        let token = UUID()
         try await withCheckedThrowingContinuation { (finished: CheckedContinuation<Void, any Error>) in
-            export = (destination, finished, nil)
+            export = (token, destination, finished, nil)
             Task {
                 do {
                     // The export triggers a download, handled by the delegate methods below.
                     try await call(
                         "await window.editor.files.export({ format: 'ply', scope: 'layer', layer: id, filename })",
                         arguments: ["id": id, "filename": destination.lastPathComponent])
+                    try await Task.sleep(for: startTimeout)
+                    if export?.token == token, export?.download == nil {
+                        finishExport(.failure(EditorError.exportNotStarted))
+                    }
                 } catch {
-                    finishExport(.failure(error))
+                    if export?.token == token { finishExport(.failure(error)) }
                 }
             }
         }
