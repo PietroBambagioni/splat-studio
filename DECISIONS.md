@@ -28,6 +28,7 @@ Format, newest first:
 | old without `IMG_2065_01314` (985 images) | 25.55 | 0.904 | 2,141,888 | 9.0% | the same 124 |
 
 On the same views the two differ by 0.04 dB, as much as the four runs of 2026-12-14 among themselves: no loss from the new SfM.
+**Seen by Pietro** in the app's editor on 2026-12-22, new and old: everything looks fine.
 **Why the third run:** Brush holds out every 8th image in name order. The new model lacks one image, so from there on the choice shifts by one, and only 40 of 124 views were those of the old run. **Scores of two models compare only if they have the same images:** remove the difference with COLMAP's `image_deleter` first. That image had 10 observations, the minimum to be registered, so it comes and goes between runs.
 **Not measured:** training time (Rust builds ran beside both runs), and version 10 of the step, which changes which pairs count as planar.
 **Sources:** `video/check_own_colmap_2065`, `video/check_old_poses_2065`; `split_eval_every` in Brush's `brush-dataset/src/formats/mod.rs`.
