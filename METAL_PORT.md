@@ -1,7 +1,7 @@
 # SIFT extraction and bundle adjustment on Metal
 
-**Status:** approved by Pietro on 2026-12-22 as a follow-up of M2, with route A for SIFT; nothing here is
-in the product yet. The decision left, after C2, is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
+**Status:** approved by Pietro on 2026-12-22 as a follow-up of M2, with route A for SIFT; part 1 is
+in the product, on `feat/m2-metal-sift`. The decision left, after C1, is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
 live in `spike/` and need no approval.
 
 COLMAP's GPU code is CUDA only, so on this Mac it extracts SIFT, verifies pairs and solves bundle
@@ -182,12 +182,14 @@ be C++ with [metal-cpp](https://developer.apple.com/metal/cpp/) (Apple, Apache-2
    Homebrew's libraries, in `spike/tools/`, reusing S1's build setup. *Check:* on the IMG_2065 and
    IMG_2006 databases, the same registered images, at least 99% of the cameras within 5°/5% of
    Homebrew's build, and no slower. Then time local against global bundle adjustment from the log
-   timestamps, with a log line added if needed.
+   timestamps, with a log line added if needed. **Passed on 2026-12-22:** 74 s global, 58 s local of 240 s.
 2. **C1, spike: a CPU baseline.** The same build with Ceres on Accelerate's sparse Cholesky
    (`sparse_linear_algebra_library_type = ACCELERATE_SPARSE`): a few lines. Homebrew's Ceres links
    Accelerate, and its CMake package lists the `AccelerateSparse` component. *Check:* the mapper time
    on IMG_2065. If this removes most of the bundle adjustment time, part 2 stops, and the question
-   becomes whether to ship our build for that alone.
+   becomes whether to ship our build for that alone. **Done on 2026-12-22:** with two more changes inside
+   Ceres, bundle adjustment goes from 131 to 59 s and the mapper from 240 to 175 s, on Homebrew's COLMAP.
+   Whether part 2 stops here is in `PENDING_DECISIONS.md`.
 3. **C2, spike: one variant on Metal.** The runtime and the generator for SIMPLE_RADIAL with every
    parameter free (the BASE variant), a standalone solver, and bundle adjustment problems exported from
    our IMG_2065 model (984 images, 281k points) and from truck. Kernels checked on random inputs against

@@ -16,6 +16,36 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Spikes C0 and C1: the mapper's bundle adjustment was waiting on locks
+**Status:** measured; what to ship is in `PENDING_DECISIONS.md`
+**Context:** C0 and C1 of `METAL_PORT.md` ask where the mapper's bundle adjustment spends its time and whether Ceres on Accelerate removes most of it, before Caspar is ported to Metal.
+**C0:** COLMAP 4.2.1 built from source is as fast as Homebrew's (240.0 and 240.4 s on IMG_2065) and gives the same model within its usual variation (983 and 985 images, 982 of 985 cameras within 5°/5% of each other). Bundle adjustment takes 131 s of the 240: 74 s in 83 global ones, 58 s in 1,956 local ones, which ran on one thread, being mostly below COLMAP's threshold of 50,000 residuals.
+**C1:** one global bundle adjustment of the IMG_2065 model (986 images, 1.8 M observations, 8 steps, quiet machine, two rounds), always with the same final cost:
+
+| Ceres 2.2.0 | Total | Linear solver |
+|---|---|---|
+| Homebrew's, as today | 11.5-12.6 s | 7.1-7.8 s |
+| Accelerate, 3D points eliminated first | 8.2-8.3 s | 6.6-6.7 s |
+| new elimination alone | 6.1-6.4 s | 1.7 s |
+| all three | 3.2-3.7 s | 1.4-1.5 s |
+
+- Forming the reduced system took 0.74 s per step, factorizing it 0.055 s. The frames of a video share one camera, so all threads added to the same blocks under one mutex. In the new elimination each thread has its own copy of the blocks shared by many points, and every other block row is written by one thread only.
+- Left alone, Ceres eliminates a set that mixes 3D points with images that see few of them, and falls back to its code for blocks of any size. Asking for the points alone selects the specialized code.
+- Lighter locks instead of the new elimination: slower (14.2-14.7 s). Fewer threads: no gain.
+- On a busy machine SuiteSparse slowed down 5-6× and Accelerate about 2×, so the first ratios, taken with other jobs running, were far too good. Only the quiet runs count.
+
+The whole mapper, Homebrew's COLMAP with the changed Ceres loaded through `DYLD_LIBRARY_PATH`, and local bundle adjustments on all threads above 3,000 residuals (quiet machine, one run each):
+
+| Scene | Today | Changed Ceres | Registered | Error | Cameras within 5°/5% |
+|---|---|---|---|---|---|
+| IMG_2065 | 240 s | 175 s | 983 (985) | 0.665 px (0.666) | 981 of 986 (985) of the exhaustive model; 982 of 985 of today's |
+| IMG_2006 | 30.6 s | 17.4 s | 247 (247) | 0.828 px (0.829) | 247 of 247 of today's, with a threshold of 10,000 |
+| truck | 44.4 s | 32.4 s | 251 (251) | 0.564 px (0.564) | 251 of 251 of the 3DGS authors' model |
+
+Bundle adjustment on IMG_2065 goes from 131 to 59 s. The threshold alone, with Homebrew's Ceres, gains nothing (30.8 s on IMG_2006). The other 116 s are COLMAP's own code on one thread: building the problems, triangulation, registration.
+**Checked:** Ceres's tests of the Schur code, on both paths of the new elimination. Patch and build in `spike/ceres/`.
+**Sources:** Ceres 2.2.0 (`schur_eliminator_impl.h`, `reorder_program.cc`); [Homebrew's formula](https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/c/ceres-solver.rb) for the Eigen 5 patches.
+
 ## 2026-12-22: S5 passes: SIFT on Metal is done
 **Status:** checked (step S5 of `METAL_PORT.md`)
 **Context:** the end-to-end check of `SfMStep` version 8 on the three scenes, with the machine in use for most of the time.
