@@ -16,6 +16,19 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Brush runs can set the refine interval; IMG_2065 trained at 1000 and at 200
+**Status:** approved by Pietro, to try; the default stays Brush's 200 until he has compared the two runs below in the editor
+**Context:** on 2026-12-14, `--refine-every 1000` on the 986 images of IMG_2065 halved splats and time at the same held-out PSNR (25.66 against 25.69 dB), and cut the far share from 23.6% to 9.0%. Pietro asked to try it in the app.
+**Decision:** `Brush.Parameters.refineEvery`, optional: nil keeps Brush's 200 and lets older `run.json` decode; a value passes `--refine-every`. The Training view offers 200 (the default), 500 and 1,000 steps, plus the newest run's value if it is another; a run row shows "refine N" when one was set. The debug build takes `-trainRefineEvery`. Two 30k runs from the app on `video/exp_2065_1000x4_exh`, seed 42, SH 3, on every image, as the app run of 2026-12-14 whose last export had been deleted:
+
+| Run | Refine every | Splats | Opaque | Far share | Last export | Time |
+|---|---|---|---|---|---|---|
+| `20261222-013205` | 200 | 4,524,430 | 390,324 | 25.2% | 1,018 MiB | 57 min |
+| `20261222-005724` | 1,000 | 2,133,696 | 644,450 | 9.2% | 480 MiB | 32 min |
+
+Splat counts and far shares repeat those of 2026-12-14 (4,520,117 splats for that app run; 2,135,250 and 9.0% for `refine1000`). The times are longer than then (46 and 23 min) because tests, builds and another session's jobs shared the machine. Both last exports are in the Editor tab: select the two and choose Compare. Making 1000 the default, or making the interval follow the image count as Brush's help suggests, waits for that look.
+**Sources:** `video/exp_2065_1000x4_exh/runs/*/run.json` and `train.log`; `spike/scripts/floater_proxy.py`.
+
 ## 2026-12-22: Abandoned tools and data deleted
 **Status:** approved by Pietro
 **Context:** the project folder took 44 GB, 26 GB of it in build caches and the tools of closed experiments.
