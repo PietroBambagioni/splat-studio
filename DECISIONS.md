@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: A training run that ends without its last export fails
+**Status:** decided
+**Context:** brush-cli at `d43bd1e` detaches the trainer's join handle, so a panic during training ends the run as a normal end would: it prints "Done training!" and exits 0. The app recorded such a run as done, with whatever snapshots it had exported. Fixed upstream on 2026-12-16 (#582, exit code 101), after our pin.
+**Decision:** `Brush.train` fails with `BrushError.missingLastExport` when brush-cli exits 0 without the export of the last step. Brush exports the last step whatever the export interval (`iter % export_every == 0 || (is_last_step && lod_levels == 0)` in `brush-process/src/train_stream.rs`; we set no LOD levels), and pruning never deletes the newest export. `RealBrushCheck` passes on truck with the check (300 steps, 15.7 dB).
+**Alternatives:** rebuilding Brush at `28ee6ee` (#582 and a serde_json bump): a new trainer build and hash, and the offline vendored copy to redo, for what three lines on our side cover; the check also catches any other early exit.
+**Sources:** [Brush PR #582](https://github.com/ArthurBrussee/brush/pull/582); Brush `d43bd1e`, `brush-process/src/train_stream.rs`.
+
 ## 2026-12-22: Brush runs can set the refine interval; IMG_2065 trained at 1000 and at 200
 **Status:** approved by Pietro, to try; the default stays Brush's 200 until he has compared the two runs below in the editor
 **Context:** on 2026-12-14, `--refine-every 1000` on the 986 images of IMG_2065 halved splats and time at the same held-out PSNR (25.66 against 25.69 dB), and cut the far share from 23.6% to 9.0%. Pietro asked to try it in the app.

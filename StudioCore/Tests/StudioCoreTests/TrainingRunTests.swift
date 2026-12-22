@@ -146,6 +146,25 @@ struct TrainingRunTests {
         #expect(run.error?.isEmpty == false)
     }
 
+    @Test func runEndingWithoutItsLastExportFails() async throws {
+        // brush-cli d43bd1e exits 0 when training panics, after printing "Done training!".
+        let sandbox = try Sandbox()
+        let store = try await projectWithDataset(sandbox)
+        let brush = try fakeBrush(in: sandbox.folder, ending: """
+            rm "$export_path/export_2.ply"
+            echo "Done training!"
+            exit 0
+            """)
+
+        await #expect(throws: BrushError.missingLastExport(step: 2)) {
+            try await store.train(executable: brush, parameters: parameters())
+        }
+
+        let run = try #require(try store.runs().first?.run)
+        #expect(run.status == .failed)
+        #expect(run.error == BrushError.missingLastExport(step: 2).errorDescription)
+    }
+
     @Test func trainingNeedsADataset() async throws {
         let sandbox = try Sandbox()
         let store = try await sandbox.makeProject()

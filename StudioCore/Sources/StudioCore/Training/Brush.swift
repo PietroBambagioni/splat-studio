@@ -3,11 +3,16 @@ import Synchronization
 
 public enum BrushError: Error, Equatable, LocalizedError {
     case invalidParameters
+    /// Brush exited normally without exporting its last step: brush-cli d43bd1e also exits 0
+    /// when training panics.
+    case missingLastExport(step: Int)
 
     public var errorDescription: String? {
         switch self {
         case .invalidParameters:
             "Training needs at least one step, an export interval and a refine interval of at least one step, SH degree 0-3, and test views every 2 or more images."
+        case .missingLastExport(let step):
+            "Brush stopped before exporting step \(step), the last one. Its log, train.log, is in the run folder."
         }
     }
 }
@@ -79,7 +84,9 @@ public enum Brush {
 
     /// Trains on `dataset` (a COLMAP dataset as `UndistortStep` writes it), writing
     /// `export_<step>.ply` snapshots and `train.log` into `output`, which must exist. Returns the
-    /// evaluations, one per evaluated step, if `evalSplitEvery` is set.
+    /// evaluations, one per evaluated step, if `evalSplitEvery` is set. Brush always exports the
+    /// last step, so a run that exits without it has stopped early: brush-cli d43bd1e exits 0 when
+    /// training panics (fixed upstream after it, see `DECISIONS.md`).
     static func train(
         executable: URL, dataset: URL, output: URL, parameters: Parameters, progress: StepReporter
     ) async throws -> [Evaluation] {
@@ -95,6 +102,9 @@ public enum Brush {
                 evaluations.withLock { $0[evaluation.iteration] = evaluation }
             }
             if let (stage, fraction) = Self.progress(in: line) { progress(stage, fraction: fraction) }
+        }
+        guard try TrainingRun.exports(in: output).contains(where: { $0.step == parameters.iterations }) else {
+            throw BrushError.missingLastExport(step: parameters.iterations)
         }
         progress("Training", fraction: 1)
         return evaluations.withLock { $0.values.sorted { $0.iteration < $1.iteration } }

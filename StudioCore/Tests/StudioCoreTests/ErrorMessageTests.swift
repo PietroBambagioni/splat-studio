@@ -17,6 +17,7 @@ struct ErrorMessageTests {
         BlurError.missingFrameIndex, BlurError.unknownFrames(["A_00001.jpg", "A_00002.jpg"]), BlurError.noFramesSelected,
         ImagingError.unreadableImage(path: "/p/a.jpg"), ImagingError.unsupportedPixelFormat(kCVPixelFormatType_32BGRA),
         ImagingError.vImage(-21778), ImagingError.writeFailed(path: "/p/a.jpg"),
+        BrushError.missingLastExport(step: 30_000),
     ]
 
     @Test(arguments: errors.indices)
