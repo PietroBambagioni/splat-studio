@@ -74,6 +74,7 @@ struct SfMStepTests {
         #expect(options.contains(["--Mapper.ba_global_ignore_redundant_points3D", "1"]))
         #expect(options.contains(["--Mapper.ba_global_frames_ratio", "1.3"]))
         #expect(options.contains(["--Mapper.ba_global_points_ratio", "1.3"]))
+        #expect(options.contains(["--Mapper.ba_min_num_residuals_for_cpu_multi_threading", "3000"]))
         // Flags and values alternate.
         #expect(options.count % 2 == 0)
         #expect(stride(from: 0, to: options.count, by: 2).allSatisfy { options[$0].hasPrefix("--Mapper.") })
@@ -100,7 +101,7 @@ struct SfMStepTests {
 }
 
 /// Runs frames, blur, SfM and undistortion on a real capture: a video, or a folder whose files
-/// are all imported (photos). Needs COLMAP; takes minutes.
+/// are all imported (photos). Needs COLMAP, named by `STUDIOCORE_COLMAP`; takes minutes.
 ///
 ///     STUDIOCORE_SFM_MEDIA=/path/to/video.mov STUDIOCORE_SFM_OUT=/path/to/new/folder \
 ///         [STUDIOCORE_SFM_MATCHER=exhaustive] [STUDIOCORE_SFM_TARGET_FRAMES=1000] \
@@ -140,7 +141,7 @@ struct RealSfMCheck {
             stages: \(stages.withLock { $0 })
             """)
         #expect(Double(largest.registeredImages) >= 0.95 * Double(report.images))
-        #expect(report.colmap == (try await ToolIdentity.colmap(ToolRunner.locate("colmap"))))
+        #expect(report.colmap == (try await ToolIdentity.colmap(ToolRunner.colmap())))
 
         // The trainer's input: PINHOLE cameras in sparse/0, one image per registered image.
         let dataset = root.appending(path: "dataset")
@@ -202,6 +203,6 @@ struct RealSfMCancelCheck {
         let largest = try #require(report.models.first)
         print("cancel: rerun registered \(largest.registeredImages)/\(report.images)")
         #expect(Double(largest.registeredImages) >= 0.95 * Double(report.images))
-        #expect(report.colmap == (try await ToolIdentity.colmap(ToolRunner.locate("colmap"))))
+        #expect(report.colmap == (try await ToolIdentity.colmap(ToolRunner.colmap())))
     }
 }

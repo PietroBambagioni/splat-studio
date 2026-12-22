@@ -45,6 +45,7 @@ user on an Apple Silicon Mac (M4 Pro, 48 GB).
 ## Commands
 
 ```bash
+tools/colmap/install.sh                                       # new clone: the app's COLMAP, from git
 cd StudioCore && swift test                                   # StudioCore tests
 xcodebuild -project App/SplatStudio.xcodeproj -scheme SplatStudio \
   -derivedDataPath App/.build build                           # app, warnings must stay at zero
@@ -60,6 +61,8 @@ need COLMAP, Brush or captures, and take seconds to minutes); the variables are 
 each suite: `RealMediaChecks`, `RealColmapModelCheck`, `RealGPUMatcherCheck`, `RealSfMCheck`,
 `RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`, `RealColmapIdentityCheck`,
 `RealLoopPairsCheck`, `RealSIFTCheck`. Use `-c release` for timings. Put their output in `video/`.
+Those that run COLMAP take the one named by `STUDIOCORE_COLMAP`: use the app's,
+`spike/tools/colmap-4.2.1-splat/colmap/bin/colmap`, not Homebrew's.
 
 If `swift test` fails to spawn `metal` under `/var/run/com.apple.security.cryptexd/mnt/`, the Metal
 Toolchain was mounted again under a new name while SwiftPM's cached build description still points to
@@ -98,5 +101,6 @@ The name says what the branch contains, e.g. `feat/m2-colmap-runner`. Never push
 | `StudioCore/` | SwiftPM package: project store, pipeline steps, imaging | yes |
 | `App/` | Xcode project and SwiftUI sources (`App/.build/` is the build output) | yes, except `.build/` |
 | `spike/scripts/`, `spike/webview-host/` | Prototypes and measurement scripts | yes |
+| `tools/colmap/` | The COLMAP the app ships: archive, list of its libraries, patches, scripts; it is extracted or built in `spike/tools/colmap-4.2.1-splat/` | yes |
 | `spike/data/`, `spike/runs/`, `spike/tools/`, `spike/target/` | Datasets, training runs, downloaded or built tools | **no** |
 | `video/` | Captures and the test projects made from them | **no** |

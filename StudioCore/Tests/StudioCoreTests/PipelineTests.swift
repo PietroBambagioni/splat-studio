@@ -152,28 +152,11 @@ import Testing
         #expect(try await store.run(pipeline(RunLog(), tools: [.sfm: upgraded, .undistort: rebuilt])) == [.sfm, .undistort])
     }
 
-    @Test func recordsFromBeforeToolsAreKeptForTheBuildThatMadeThem() async throws {
-        let sandbox = try Sandbox()
-        let store = try await sandbox.makeProject()
-        try await store.run(pipeline(RunLog()))  // as projects were run before tools were recorded
-        let before = await store.manifest.steps
-
-        let pinned = ToolIdentity(version: "COLMAP 4.2.1", sha256: try #require(ToolIdentity.buildsBeforeRecording.first))
-        let tools: [StepID: ToolIdentity] = [.sfm: pinned, .undistort: pinned]
-        #expect(try await store.run(pipeline(RunLog(), tools: tools)) == [])
-        let after = await store.manifest.steps
-        #expect(after[.frames] == before[.frames] && after[.blur] == before[.blur])
-        #expect(after[.sfm]?.fingerprint != before[.sfm]?.fingerprint)
-        #expect(after[.undistort]?.fingerprint != before[.undistort]?.fingerprint)
-        #expect(after[.sfm]?.finishedAt == before[.sfm]?.finishedAt)
-        #expect(try await store.run(pipeline(RunLog(), tools: tools)) == [])
-    }
-
     @Test func recordsFromBeforeToolsRerunWithAnotherBuild() async throws {
         let sandbox = try Sandbox()
         let store = try await sandbox.makeProject()
         try await store.run(pipeline(RunLog()))
-        let upgraded = ToolIdentity(version: "COLMAP 4.3.0", sha256: "not the pinned build")
+        let upgraded = ToolIdentity(version: "COLMAP 4.3.0", sha256: "c")
         #expect(try await store.run(pipeline(RunLog(), tools: [.sfm: upgraded, .undistort: upgraded])) == [.sfm, .undistort])
     }
 

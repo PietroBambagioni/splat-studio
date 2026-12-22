@@ -21,7 +21,7 @@ Verified on 2026-12-09:
 | macOS | 27.0.1 | |
 | Xcode | 27.2 (`/Applications/Xcode.app`) | Metal Toolchain 27B47 installed separately |
 | Swift | 6.4.2 | |
-| COLMAP | 4.2.1_5 (Homebrew, pinned with `brew pin colmap`) | Frozen at this version. CPU only (GPU code is CUDA-only, no Metal backend). The faiss-based CPU matcher aborts with faiss 1.16.1; use `--SiftMatching.cpu_brute_force_matcher 1` |
+| COLMAP | 4.2.1, our build (`tools/colmap/build.sh`) | In the app with every library it needs, and a changed Ceres 2.2.0 inside. CPU only (GPU code is CUDA-only, no Metal backend). Homebrew's 4.2.1_5 (pinned with `brew pin colmap`) stays for measurements; its faiss-based CPU matcher aborts with faiss 1.16.1, use `--SiftMatching.cpu_brute_force_matcher 1` |
 | libjpeg-turbo | 3.2.1 (IJG, BSD, zlib) | Static library frozen in `StudioCore/Vendor/`; decodes JPEG for the Metal SIFT to COLMAP's pixels |
 | Rust | 1.99.1 (Homebrew) | builds Brush `main` (`cargo build --release --locked -p brush-cli`, 3 min) |
 | Node | 26.5.0 (Homebrew) | builds SuperSplat (requires ≥ 20.19) |
@@ -40,7 +40,7 @@ Verified on 2026-12-09:
 
 - Local builds use the automatic ad-hoc signature. No paid developer account, no notarization.
 - Ad-hoc signatures change on every build, so macOS may re-ask for access to protected folders (Desktop, Documents, Downloads). If that becomes annoying, sign with the free Personal Team certificate. Files picked through the open panel are not affected.
-- App Sandbox is off, so the app can launch COLMAP from the Homebrew path.
+- App Sandbox is off, so the app can launch COLMAP and Brush on any folder.
 - Deployment target: macOS 27. No backward compatibility needed for a personal tool.
 
 ## Architecture
@@ -54,7 +54,7 @@ Four components:
 
 External dependencies:
 
-- **COLMAP**, run as a subprocess, for SfM and undistortion.
+- **COLMAP** 4.2.1, run as a subprocess, for SfM and undistortion. Our own build, frozen in the app with its libraries.
 - **Trainer**: Brush `main` pinned at commit d43bd1e (decided in M0), built from source.
 - **SuperSplat** v3.10.2 (MIT), built from the tag and bundled in the app.
 - **libjpeg-turbo** 3.2.1, a static library in `StudioCore/Vendor/`, for the Metal SIFT.
@@ -164,7 +164,7 @@ Estimates assume full-time work.
 - Progress parsed from stdout, cancellation of the whole process group. Done: `ToolRunner` (SIGTERM to the group, SIGKILL after 5 s), progress per stage in the app.
 - Diagnostics: share of registered images, number of models, mean reprojection error. Done: `ColmapModel` reads the binary model (same numbers as `model_analyzer`), `colmap/sfm.json`, summary in the app.
 - Sparse point cloud and camera frusta in the preview (M4).
-- Follow-up, approved by Pietro on 2026-12-22: SIFT extraction and bundle adjustment on Metal, steps in `METAL_PORT.md`. SIFT is our own code in StudioCore; whether the app ships a COLMAP build with a Metal Caspar is decided after spike C2.
+- Follow-up, approved by Pietro on 2026-12-22: SIFT extraction and bundle adjustment on Metal, steps in `METAL_PORT.md`. SIFT is our own code in StudioCore; the app ships its own COLMAP build with a changed Ceres (decided after spike C1); whether bundle adjustment still goes to Metal is in `PENDING_DECISIONS.md`.
 - Follow-up, approved by Pietro on 2026-12-22: geometric verification on Metal in place of `geometric_verifier`, and a fused matching kernel. Done: `GeometricVerifier` and `GPUMatcher`, see `METAL_MATCHING.md`.
 
 **Verify:**

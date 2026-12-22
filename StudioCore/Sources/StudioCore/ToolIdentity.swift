@@ -14,24 +14,14 @@ public struct ToolIdentity: Codable, Equatable, Sendable {
         self.sha256 = sha256
     }
 
-    /// Builds that made the outputs recorded before tools entered the fingerprints: COLMAP 4.2.1_5
-    /// from Homebrew, pinned since 2026-12-09 and the only build used until then. Steps recorded
-    /// that way are taken as made by the installed build when it is one of these, instead of being
-    /// computed again (see `DECISIONS.md`).
-    static let buildsBeforeRecording: Set<String> = [
-        "d43de11c8e086a4cfab4d4c3e2d787e1414ac8172493412d93f23494ef29a488",  // Cellar/colmap/4.2.1_5
-    ]
-
     /// COLMAP's identity: the line `colmap version` prints, and a digest of the executable and of the
-    /// `libcolmap*` libraries in the `lib` folder beside its `bin` folder, symlinks resolved. Homebrew's
-    /// `colmap` is a launcher of 690 KB; the code is in those libraries. The libraries of other formulae
-    /// it links (Ceres, Boost, Qt…) are left out: they upgrade with unrelated tools, and each such
-    /// upgrade would rerun SfM.
+    /// libraries in the `lib` folder beside its `bin` folder, symlinks resolved. The app ships them
+    /// together, so they change only when COLMAP is built again.
     static func colmap(_ executable: URL) async throws -> ToolIdentity {
         let resolved = executable.resolvingSymlinksInPath()
         let lib = resolved.deletingLastPathComponent().deletingLastPathComponent().appending(path: "lib")
         let libraries = ((try? FileManager.default.contentsOfDirectory(atPath: lib.path(percentEncoded: false))) ?? [])
-            .filter { $0.hasPrefix("libcolmap") && $0.hasSuffix(".dylib") }
+            .filter { $0.hasSuffix(".dylib") }
             .sorted()
         let files = [(resolved.lastPathComponent, resolved)] + libraries.map { ($0, lib.appending(path: $0)) }
         let digest = try Fingerprint.of(files.map { [$0.0, try Fingerprint.ofFile(at: $0.1)] })

@@ -103,12 +103,15 @@ public struct SfMStep: PipelineStep {
     /// The incremental mapper's options beyond COLMAP's defaults. Relaxed registration (10 inliers,
     /// ratio 0.1, 5 trials) keeps video in one model. Global bundle adjustment leaves out redundant
     /// points (COLMAP's experimental landmark pruning) and runs after the model grows by 30%
-    /// instead of 10%: 2.6× faster mapping on 1000 frames, same cameras (see `DECISIONS.md`).
+    /// instead of 10%: 2.6× faster mapping on 1000 frames, same cameras (see `DECISIONS.md`). Bundle
+    /// adjustments run on all threads above 3,000 residuals instead of 50,000, which pays off with
+    /// the Ceres of the app's COLMAP.
     static let mapperOptions = [
         "--Mapper.abs_pose_min_num_inliers", "10", "--Mapper.abs_pose_min_inlier_ratio", "0.1",
         "--Mapper.max_reg_trials", "5",
         "--Mapper.ba_global_ignore_redundant_points3D", "1",
         "--Mapper.ba_global_frames_ratio", "1.3", "--Mapper.ba_global_points_ratio", "1.3",
+        "--Mapper.ba_min_num_residuals_for_cpu_multi_threading", "3000",
     ]
 
     /// Features per image in the preemptive pass, and matches among them for a loop pair. Chosen
@@ -190,7 +193,7 @@ public struct SfMStep: PipelineStep {
     }
 
     public func toolIdentity() async throws -> ToolIdentity? {
-        try await .colmap(ToolRunner.locate("colmap"))
+        try await .colmap(ToolRunner.colmap())
     }
 
     @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
@@ -200,7 +203,7 @@ public struct SfMStep: PipelineStep {
             throw SfMError.missingFrameIndex
         }
         let frames = try JSONDecoder().decode(FrameIndex.self, from: Data(contentsOf: indexURL)).frames
-        let colmap = try ToolRunner.locate("colmap")
+        let colmap = try ToolRunner.colmap()
         let colmapIdentity = try await ToolIdentity.colmap(colmap)
 
         // One folder per camera, so `single_camera_per_folder` gives each its own intrinsics.

@@ -173,8 +173,19 @@ struct ToolRunnerTests {
         #expect(!FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
     }
 
-    @Test func locateFindsHomebrewToolsAndReportsMissingOnes() throws {
-        #expect(try ToolRunner.locate("sh").path(percentEncoded: false).hasSuffix("/sh"))
-        #expect(throws: ToolError.notFound("no-such-tool-x")) { try ToolRunner.locate("no-such-tool-x") }
+    @Test func colmapIsTheOneInTheAppUnlessTheEnvironmentNamesAnother() throws {
+        let sandbox = try Sandbox()
+        #expect(throws: ToolError.notFound("colmap")) { try ToolRunner.colmap(resources: sandbox.folder, environment: [:]) }
+        #expect(throws: ToolError.notFound("colmap")) { try ToolRunner.colmap(resources: nil, environment: [:]) }
+
+        let bundled = sandbox.folder.appending(path: "colmap/bin/colmap")
+        try FileManager.default.createDirectory(at: bundled.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write("#!/bin/sh\n", to: bundled)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bundled.path(percentEncoded: false))
+        #expect(try ToolRunner.colmap(resources: sandbox.folder, environment: ["PATH": "/bin"]).path() == bundled.path())
+        #expect(try ToolRunner.colmap(resources: sandbox.folder, environment: ["STUDIOCORE_COLMAP": "/bin/sh"]).path() == "/bin/sh")
+        #expect(throws: ToolError.notFound("colmap")) {
+            try ToolRunner.colmap(resources: sandbox.folder, environment: ["STUDIOCORE_COLMAP": "/no/such/colmap"])
+        }
     }
 }

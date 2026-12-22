@@ -1,7 +1,7 @@
 # SIFT extraction and bundle adjustment on Metal
 
 **Status:** approved by Pietro on 2026-12-22 as a follow-up of M2, with route A for SIFT; part 1 is
-in the product, on `feat/m2-metal-sift`. The decision left, after C1, is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
+in the product, on `feat/m2-metal-sift`. The mapper got faster on the CPU instead, in our own COLMAP build (`tools/colmap/`); whether part 2 stops is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
 live in `spike/` and need no approval.
 
 COLMAP's GPU code is CUDA only, so on this Mac it extracts SIFT, verifies pairs and solves bundle

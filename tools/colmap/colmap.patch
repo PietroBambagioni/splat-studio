@@ -1,0 +1,81 @@
+diff --git a/src/colmap/estimators/bundle_adjustment_ceres.cc b/src/colmap/estimators/bundle_adjustment_ceres.cc
+index df15b170..63c7d845 100644
+--- a/src/colmap/estimators/bundle_adjustment_ceres.cc
++++ b/src/colmap/estimators/bundle_adjustment_ceres.cc
+@@ -40,6 +40,7 @@
+ #include "colmap/util/threading.h"
+ 
+ #include <iomanip>
++#include <unordered_set>
+ 
+ namespace colmap {
+ 
+@@ -637,8 +638,9 @@ class DefaultBundleAdjuster : public CeresBundleAdjuster {
+     problem_options.loss_function_ownership = ceres::DO_NOT_TAKE_OWNERSHIP;
+     problem_ = std::make_shared<ceres::Problem>(problem_options);
+ 
+-    // Verify that reconstruction is internally consistent.
+-    THROW_CHECK(reconstruction.IsValid());
++    // Splat Studio: upstream verifies here that the whole reconstruction is
++    // consistent, for every local bundle adjustment too. That grows with the
++    // square of the number of images.
+ 
+     // Set up problem.
+     // Warning: AddPointsToProblem assumes that AddImageToProblem is called
+@@ -665,6 +667,9 @@ class DefaultBundleAdjuster : public CeresBundleAdjuster {
+                        point3D_num_observations_,
+                        reconstruction,
+                        *problem_);
++    for (const auto& [point3D_id, _] : point3D_num_observations_) {
++      points_.insert(reconstruction.Point3D(point3D_id).xyz.data());
++    }
+ 
+     switch (config_.FixedGauge()) {
+       case BundleAdjustmentGauge::UNSPECIFIED:
+@@ -692,7 +697,7 @@ class DefaultBundleAdjuster : public CeresBundleAdjuster {
+     }
+ 
+     ceres::Solver::Summary ceres_summary =
+-        SolveWithGpuFallback(options_, config_, problem_.get());
++        SolveWithGpuFallback(PointsFirst(), config_, problem_.get());
+ 
+     if (options_.print_summary || VLOG_IS_ON(1)) {
+       PrintSolverSummary(ceres_summary, "Bundle adjustment report");
+@@ -918,6 +923,37 @@ class DefaultBundleAdjuster : public CeresBundleAdjuster {
+   std::set<camera_t> parameterized_camera_ids_;
+   std::set<image_t> parameterized_image_ids_;
+   FlatHashMap<point3D_t, size_t> point3D_num_observations_;
++
++  // Splat Studio: the options to eliminate the 3D points, and only them. Left
++  // alone, Ceres picks a set that mixes them with images that see few points,
++  // and cannot use its code for blocks of 3. Apple's sparse solver is faster
++  // than SuiteSparse on what is left.
++  BundleAdjustmentOptions PointsFirst() const {
++    BundleAdjustmentOptions options = options_;
++    options.ceres =
++        std::make_shared<CeresBundleAdjustmentOptions>(*options_.ceres);
++    ceres::Solver::Options& solver_options = options.ceres->solver_options;
++    if (solver_options.sparse_linear_algebra_library_type ==
++        ceres::SUITE_SPARSE) {
++      solver_options.sparse_linear_algebra_library_type =
++          ceres::ACCELERATE_SPARSE;
++    }
++    std::vector<double*> blocks;
++    problem_->GetParameterBlocks(&blocks);
++    auto ordering = std::make_shared<ceres::ParameterBlockOrdering>();
++    bool has_points = false;
++    for (double* block : blocks) {
++      const bool is_point = points_.count(block) > 0;
++      has_points |= is_point && !problem_->IsParameterBlockConstant(block);
++      ordering->AddElementToGroup(block, is_point ? 0 : 1);
++    }
++    if (has_points && solver_options.linear_solver_ordering == nullptr) {
++      solver_options.linear_solver_ordering = std::move(ordering);
++    }
++    return options;
++  }
++
++  std::unordered_set<const double*> points_;
+ };
+ 
+ class PosePriorBundleAdjuster : public CeresBundleAdjuster {

@@ -12,6 +12,7 @@
 		5A0000000000000000000014 /* brush-cli in Copy Trainer */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* brush-cli */; };
 		5A0000000000000000000018 /* StudioEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0000000000000000000019 /* StudioEditor */; };
 		5A000000000000000000001B /* dist in Resources */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000001A /* dist */; };
+		5A000000000000000000001D /* colmap in Resources */ = {isa = PBXBuildFile; fileRef = 5A000000000000000000001C /* colmap */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -32,6 +33,7 @@
 		5A0000000000000000000001 /* SplatStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SplatStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000013 /* brush-cli */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "brush-cli"; path = "../spike/tools/brush-main-d43bd1e/brush-cli"; sourceTree = SOURCE_ROOT; };
 		5A000000000000000000001A /* dist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../spike/tools/supersplat-v3.10.2/dist"; sourceTree = SOURCE_ROOT; };
+		5A000000000000000000001C /* colmap */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../spike/tools/colmap-4.2.1-splat/colmap"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -62,6 +64,7 @@
 				5A0000000000000000000002 /* SplatStudio */,
 				5A0000000000000000000013 /* brush-cli */,
 				5A000000000000000000001A /* dist */,
+				5A000000000000000000001C /* colmap */,
 				5A0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -141,6 +144,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5A000000000000000000001B /* dist in Resources */,
+				5A000000000000000000001D /* colmap in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

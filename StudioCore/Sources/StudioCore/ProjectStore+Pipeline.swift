@@ -21,8 +21,6 @@ extension ProjectStore {
         defer { isRunning = false }
 
         var upstream = try refreshSources()
-        // The same chain as fingerprints were computed before tools entered them.
-        var legacyUpstream = upstream
         var input = root.appending(path: Self.sourceDirectory)
         var executed: [StepID] = []
         for step in steps {
@@ -30,13 +28,6 @@ extension ProjectStore {
             let tool = try await step.toolIdentity()
             let fingerprint = try Fingerprint.of(StepFingerprintInput(
                 step: step.id, version: step.version, parameters: parameters, upstream: upstream, tool: tool))
-            let legacy = try Fingerprint.of(StepFingerprintInput(
-                step: step.id, version: step.version, parameters: parameters, upstream: legacyUpstream, tool: nil))
-            if let tool, ToolIdentity.buildsBeforeRecording.contains(tool.sha256),
-               let record = manifest.steps[step.id], record.status == .done, record.fingerprint == legacy {
-                // Recorded before tools entered the fingerprint, by the only build used until then.
-                try update { $0.steps[step.id]?.fingerprint = fingerprint }
-            }
             let output = root.appending(path: step.id.directoryName)
             if !isUpToDate(step.id, fingerprint: fingerprint, output: output) {
                 let reporter = StepReporter { [id = step.id] in progress(StepProgress(step: id, stage: $0, fraction: $1)) }
@@ -45,7 +36,6 @@ extension ProjectStore {
                 executed.append(step.id)
             }
             upstream = fingerprint
-            legacyUpstream = legacy
             input = output
         }
         return executed

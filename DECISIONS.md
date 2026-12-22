@@ -16,15 +16,34 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: The app ships its own COLMAP, with everything it needs inside
+**Status:** approved by Pietro ("facciamo una build nostra di colmap, metti tutto dentro l'app congelata")
+**Context:** spike C1 made the mapper faster with changes inside Ceres. Homebrew's COLMAP could load a changed Ceres, but one more change is in COLMAP itself: before every bundle adjustment, local ones included, it verifies the whole reconstruction, about 2,000 times on IMG_2065.
+**Decision:** COLMAP 4.2.1 built by `tools/colmap/build.sh` from the upstream tags and three patches: Ceres's new Schur elimination, the 3D points eliminated first and Accelerate in COLMAP's bundle adjustment, and no verification there. Ceres is linked in; the 80 libraries COLMAP loads are copied beside it with relative references, so nothing refers to Homebrew. Xcode copies the folder into the app's resources (137 MB). `ToolRunner.colmap()` takes that one, or outside the app the one `STUDIOCORE_COLMAP` names, and never an installed one. `SfMStep` asks for all threads above 3,000 residuals.
+- **Frozen in git,** also approved by Pietro: `colmap-4.2.1-splat.tar.xz` (29 MB) and `libraries.txt` (package, version and SHA-256 of every file). `install.sh` extracts and checks it with nothing installed. Building again takes Homebrew's versions of that day and prints those that changed.
+- `ToolIdentity` covers the executable and all its libraries. The recognition of steps recorded before tools had an identity is gone: it only knew Homebrew's build, which the app no longer runs.
+**Measured,** quiet machine. The mapper on the same verified matches of IMG_2065: 240 s with Homebrew's COLMAP, 175 s with the changed Ceres alone, 106 s with this build; truck 44, 32 and 26 s. The whole step, version 9:
+
+| Scene | Extraction | Matching, with loop pairs | Verification | Mapping | Total | Registered | Error | Cameras within 5°/5% |
+|---|---|---|---|---|---|---|---|---|
+| IMG_2065, 1001 frames | 16 s | 116 s | 3 s | 103 s | 239 s | 985 | 0.665 px | 984 of 986 |
+| truck, 251 photos | 2 s | 59 s | 2 s | 27 s | 91 s | 251 | 0.564 px | 251 of 251 |
+| IMG_2006, 250 frames | 3 s | 4 s | 1 s | 21 s | 30 s | 247 | 0.829 px | 247 of 247 |
+
+Before today's work IMG_2065 took 19-22 min.
+**Checked:** Ceres's tests of the Schur code on both paths; all StudioCore tests; the three scenes above and the app itself, on a copy of a project, with reading `/opt/homebrew` denied by `sandbox-exec`.
+**Alternatives:** Homebrew's COLMAP with our Ceres through `DYLD_LIBRARY_PATH`: no build of COLMAP, but 69 s slower and dependent on Homebrew's upgrades. A list of packages alone, as in a `requirements.txt`: Homebrew installs only the latest versions. vcpkg pins versions but compiles every library.
+**Licenses:** COLMAP and Ceres BSD-3; the texts of the libraries are in `licenses/`. CHOLMOD's supernodal part (SuiteSparse) is GPL, which matters only if the app is ever distributed.
+
 ## 2026-12-22: The SIFT and the verification branches are merged: `SfMStep` version 9
 **Status:** done at Pietro's request, on `feat/m2-metal-sfm`
 **Context:** two sessions changed `SfMStep` side by side, `feat/m2-metal-sift` (extraction) and `feat/m2-metal-verifier` (matching and verification), and both raised it from version 7 to 8.
 **Decision:** version 9: outputs of the two versions 8 differ, and neither may pass for the merged step's. Extraction, matching and verification run on the GPU; COLMAP imports the images, maps and undistorts. `progress(in:)` reads only the mapper's lines now.
 **Checked:** all tests; a project with four cameras (26 of 26 cameras as before the merge); cancelling during extraction and running again; IMG_2006: 245 of 250 images in the step's run and 247 in two repeats of its mapper, 245 of 247 and 247 of 247 cameras within 5°/5%.
-**Open:** on IMG_2006 the mapper takes 42-56 s with the new verifier's geometries and 29-30 s with `geometric_verifier`'s, quiet machine, same images: it runs 33-41 global bundle adjustments instead of 21-29. Verification itself saves about 4 s there, so 250 frames come out slower; on the 1000 frames of IMG_2065 it saves 4 minutes. With the changed Ceres of spike C1 the same mapper takes 24-30 s. Not explained yet; more pairs are labelled planar or panoramic (360 against 265).
+**Open:** on IMG_2006 the mapper takes 42-56 s with the new verifier's geometries and 29-30 s with `geometric_verifier`'s, quiet machine, same images: it runs 33-41 global bundle adjustments instead of 21-29. Verification itself saves about 4 s there, so 250 frames come out slower; on the 1000 frames of IMG_2065 it saves 4 minutes. With the changed Ceres of spike C1 the same mapper takes 24-30 s, with the app's own COLMAP 27 s. Not explained yet; more pairs are labelled planar or panoramic (360 against 265).
 
 ## 2026-12-22: Spikes C0 and C1: the mapper's bundle adjustment was waiting on locks
-**Status:** measured; what to ship is in `PENDING_DECISIONS.md`
+**Status:** measured; shipped in our own COLMAP build, see above
 **Context:** C0 and C1 of `METAL_PORT.md` ask where the mapper's bundle adjustment spends its time and whether Ceres on Accelerate removes most of it, before Caspar is ported to Metal.
 **C0:** COLMAP 4.2.1 built from source is as fast as Homebrew's (240.0 and 240.4 s on IMG_2065) and gives the same model within its usual variation (983 and 985 images, 982 of 985 cameras within 5°/5% of each other). Bundle adjustment takes 131 s of the 240: 74 s in 83 global ones, 58 s in 1,956 local ones, which ran on one thread, being mostly below COLMAP's threshold of 50,000 residuals.
 **C1:** one global bundle adjustment of the IMG_2065 model (986 images, 1.8 M observations, 8 steps, quiet machine, two rounds), always with the same final cost:
@@ -50,7 +69,7 @@ The whole mapper, Homebrew's COLMAP with the changed Ceres loaded through `DYLD_
 | truck | 44.4 s | 32.4 s | 251 (251) | 0.564 px (0.564) | 251 of 251 of the 3DGS authors' model |
 
 Bundle adjustment on IMG_2065 goes from 131 to 59 s. The threshold alone, with Homebrew's Ceres, gains nothing (30.8 s on IMG_2006). The other 116 s are COLMAP's own code on one thread: building the problems, triangulation, registration.
-**Checked:** Ceres's tests of the Schur code, on both paths of the new elimination. Patch and build in `spike/ceres/`.
+**Checked:** Ceres's tests of the Schur code, on both paths of the new elimination. Patches and build in `tools/colmap/`.
 **Sources:** Ceres 2.2.0 (`schur_eliminator_impl.h`, `reorder_program.cc`); [Homebrew's formula](https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/c/ceres-solver.rb) for the Eigen 5 patches.
 
 ## 2026-12-22: S5 passes: SIFT on Metal is done

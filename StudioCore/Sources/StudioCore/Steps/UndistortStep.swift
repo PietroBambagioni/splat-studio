@@ -25,7 +25,7 @@ public struct UndistortStep: PipelineStep {
     public init() {}
 
     public func toolIdentity() async throws -> ToolIdentity? {
-        try await .colmap(ToolRunner.locate("colmap"))
+        try await .colmap(ToolRunner.colmap())
     }
 
     @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
@@ -40,7 +40,7 @@ public struct UndistortStep: PipelineStep {
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: false)
         progress("Undistorting images", fraction: 0)
         try await ToolRunner.run(
-            try ToolRunner.locate("colmap"),
+            try ToolRunner.colmap(),
             arguments: [
                 "image_undistorter", "--log_color", "0",
                 "--image_path", input.appending(path: SfMStep.imagesDirectory).path(percentEncoded: false),

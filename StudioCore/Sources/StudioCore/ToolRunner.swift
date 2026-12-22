@@ -13,7 +13,7 @@ public enum ToolError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notFound(let tool):
-            "\(tool) is not installed (looked in /opt/homebrew/bin, /usr/local/bin and PATH)."
+            "\(tool) is missing from the app. Outside the app, STUDIOCORE_COLMAP has to name one."
         case .failed(let tool, let status, let output):
             "\(tool) exited with status \(status).\n" + output.joined(separator: "\n")
         case .crashed(let tool, let signal, let output):
@@ -27,16 +27,17 @@ public enum ToolError: Error, Equatable, LocalizedError {
 enum ToolRunner {
     static let outputTailLength = 30
 
-    /// Finds `name` in the Homebrew prefixes and in PATH. An app started from the Finder gets a
-    /// minimal PATH, so the Homebrew prefixes come first.
-    static func locate(_ name: String) throws -> URL {
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        let directories = ["/opt/homebrew/bin", "/usr/local/bin"] + path.split(separator: ":").map(String.init)
-        for directory in directories {
-            let candidate = URL(filePath: directory).appending(path: name)
-            if FileManager.default.isExecutableFile(atPath: candidate.path(percentEncoded: false)) { return candidate }
-        }
-        throw ToolError.notFound(name)
+    /// The COLMAP the app ships, with every library it needs, in its resources (`tools/colmap/build.sh`
+    /// makes it); outside the app, for tests and scripts, the one `STUDIOCORE_COLMAP` names. An
+    /// installed COLMAP is never taken instead: it is slower, and changes when Homebrew upgrades.
+    static func colmap(
+        resources: URL? = Bundle.main.resourceURL, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> URL {
+        let named = environment["STUDIOCORE_COLMAP"].map { URL(filePath: $0) }
+        guard let colmap = named ?? resources?.appending(path: "colmap/bin/colmap"),
+              FileManager.default.isExecutableFile(atPath: colmap.path(percentEncoded: false))
+        else { throw ToolError.notFound("colmap") }
+        return colmap
     }
 
     /// Runs `executable` and waits for it, appending its stdout and stderr to `log` and passing
