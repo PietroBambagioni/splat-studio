@@ -30,6 +30,9 @@ struct FakeStep: PipelineStep {
     var parameters: Parameters
     var behavior: Behavior
     let log: RunLog
+    var tool: ToolIdentity?
+
+    func toolIdentity() async throws -> ToolIdentity? { tool }
 
     @concurrent func run(input: URL, output: URL, progress: StepReporter) async throws {
         await log.record(id)
@@ -46,12 +49,15 @@ struct FakeStep: PipelineStep {
     }
 }
 
-/// The whole pipeline made of fake steps; every step uses value "a" unless overridden.
+/// The whole pipeline made of fake steps; every step uses value "a" and runs no tool unless overridden.
 func pipeline(
-    _ log: RunLog, values: [StepID: String] = [:], behaviors: [StepID: FakeStep.Behavior] = [:]
+    _ log: RunLog, values: [StepID: String] = [:], behaviors: [StepID: FakeStep.Behavior] = [:],
+    tools: [StepID: ToolIdentity] = [:]
 ) -> [any PipelineStep] {
     StepID.allCases.map {
-        FakeStep(id: $0, parameters: .init(value: values[$0] ?? "a"), behavior: behaviors[$0] ?? .succeed, log: log)
+        FakeStep(
+            id: $0, parameters: .init(value: values[$0] ?? "a"), behavior: behaviors[$0] ?? .succeed, log: log,
+            tool: tools[$0])
     }
 }
 

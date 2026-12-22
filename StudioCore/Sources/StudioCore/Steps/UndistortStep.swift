@@ -24,6 +24,10 @@ public struct UndistortStep: PipelineStep {
 
     public init() {}
 
+    public func toolIdentity() async throws -> ToolIdentity? {
+        try await .colmap(ToolRunner.locate("colmap"))
+    }
+
     @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
         let reportURL = input.appending(path: SfMReport.fileName)
         guard FileManager.default.fileExists(atPath: reportURL.path(percentEncoded: false)) else {

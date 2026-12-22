@@ -18,6 +18,8 @@ public struct SfMReport: Codable, Equatable, Sendable {
     public var images: Int
     /// Largest first. COLMAP 4.2 writes one model per connected part of the view graph.
     public var models: [Model]
+    /// The COLMAP build that made the models; nil in reports written before it was recorded.
+    public var colmap: ToolIdentity?
 }
 
 public enum SfMError: Error, Equatable, LocalizedError {
@@ -126,6 +128,10 @@ public struct SfMStep: PipelineStep {
         self.parameters = parameters
     }
 
+    public func toolIdentity() async throws -> ToolIdentity? {
+        try await .colmap(ToolRunner.locate("colmap"))
+    }
+
     @concurrent public func run(input: URL, output: URL, progress: StepReporter) async throws {
         guard parameters.overlap > 0 else { throw SfMError.invalidParameters }
         let indexURL = input.appending(path: FrameIndex.fileName)
@@ -134,6 +140,7 @@ public struct SfMStep: PipelineStep {
         }
         let frames = try JSONDecoder().decode(FrameIndex.self, from: Data(contentsOf: indexURL)).frames
         let colmap = try ToolRunner.locate("colmap")
+        let colmapIdentity = try await ToolIdentity.colmap(colmap)
 
         // One folder per camera, so `single_camera_per_folder` gives each its own intrinsics.
         let images = output.appending(path: Self.imagesDirectory)
@@ -210,7 +217,7 @@ public struct SfMStep: PipelineStep {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(SfMReport(images: frames.count, models: models))
+        try encoder.encode(SfMReport(images: frames.count, models: models, colmap: colmapIdentity))
             .write(to: output.appending(path: SfMReport.fileName))
     }
 

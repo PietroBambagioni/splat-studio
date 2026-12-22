@@ -7,6 +7,8 @@ public enum ToolError: Error, Equatable, LocalizedError {
     case failed(tool: String, status: Int32, output: [String])
     /// Killed by a signal it did not get from us.
     case crashed(tool: String, signal: Int32, output: [String])
+    /// Printed no line that identifies its version.
+    case unknownVersion(tool: String)
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +18,7 @@ public enum ToolError: Error, Equatable, LocalizedError {
             "\(tool) exited with status \(status).\n" + output.joined(separator: "\n")
         case .crashed(let tool, let signal, let output):
             "\(tool) was killed by signal \(signal).\n" + output.joined(separator: "\n")
+        case .unknownVersion(let tool): "\(tool) did not print its version."
         }
     }
 }
