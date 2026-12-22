@@ -9,7 +9,6 @@ struct SfMStepTests {
         // Lines as COLMAP 4.2.1 prints them with --log_color 0.
         let cases: [(String, String, Double?)] = [
             ("I20261210 00:24:03.432778 0x16c293000 feature_extraction.cc:270] Processed file [1/250]", "Extracting features", 1.0 / 250),
-            ("I20261210 00:26:26.342135 0x16d997000 pairing.cc:214] Processing block [2/5, 3/5]", "Matching features", 8.0 / 25),
             ("I20261210 00:52:41.1 0x16b913000 pairing.cc:996] Processing batch [3/10]", "Verifying matches", 0.2),
             ("I20261210 09:10:00.1 0x1 incremental_pipeline.cc:620] Registering image #99 (num_reg_frames=87)", "Mapping", 87.0 / 250),
         ]

@@ -88,10 +88,6 @@ final class ColmapDatabase {
         return Dictionary(rows, uniquingKeysWith: { first, _ in first })
     }
 
-    func matchCount() throws -> Int {
-        try query("SELECT count(*) FROM matches") { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
-    }
-
     /// Writes raw matches as COLMAP stores them: `rows` × 2 uint32 (index in the image with the
     /// smaller id, index in the other). Replaces an existing row for the same pair.
     func writeMatches(_ matches: [(a: Int64, b: Int64, pairs: [SIMD2<UInt32>])]) throws {

@@ -232,13 +232,6 @@ public struct SfMStep: PipelineStep {
             return done / total
         }
         if let value = fraction(after: "Processed file ") { return ("Extracting features", value) }
-        // Exhaustive matching: "Processing block [i/n, j/n]" (controllers/pairing.cc).
-        if line.contains("Processing block "),
-           let match = line.firstMatch(of: /Processing block \[(\d+)\/(\d+), (\d+)\/(\d+)\]/),
-           let row = Double(match.1), let rows = Double(match.2), let column = Double(match.3), let columns = Double(match.4),
-           rows > 0, columns > 0 {
-            return ("Matching features", ((row - 1) * columns + column) / (rows * columns))
-        }
         // Geometric verification prints "Processing batch [i/n]" as each batch starts.
         if let match = line.firstMatch(of: /Processing batch \[(\d+)\/(\d+)\]/),
            let batch = Double(match.1), let batches = Double(match.2), batches > 0 {
