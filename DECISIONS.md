@@ -28,13 +28,13 @@ Format, newest first:
 | 250 frames of IMG_2006 | 3.2 s | 0 of 510,385 |
 | truck, 251 photos | 1.6 s | 0 of 1,179,897 |
 
-Images in flight, 100 IMG_2065 frames, best of two rounds: 1: 2.81 s, 2: 1.73 s, 3: 1.52 s, 4: 1.39 s, 6: 1.35 s, 8: 1.35 s. Each takes about 0.3 GB at 1080×1920.
+Images in flight, 100 IMG_2065 frames, best of two rounds: 1: 2.81 s, 2: 1.73 s, 3: 1.52 s, 4: 1.39 s, 6: 1.35 s, 8: 1.35 s. With four, the whole test process peaks at 1.5 GB on 1080×1920 frames.
 **Alternatives:** refinement on the GPU: float32 only, and it is not what takes the time. A crop of truck as the test fixture, as planned: the Tanks and Temples license page names CC BY 4.0 but allows only non-commercial research, so the fixture is a texture made by `spike/scripts/make_sift_fixture.py` with COLMAP's features of it (same 1056 features, same order); real frames are covered by `RealSIFTCheck`.
 **Sources:** VLFeat's `sift.c` in COLMAP 4.2.1; [kryuchenko/colmap-metal](https://github.com/kryuchenko/colmap-metal); [Tanks and Temples license](https://tanksandtemples.org/license).
 
 ## 2026-12-22: JPEGs for the Metal SIFT are decoded by a frozen libjpeg-turbo
 **Status:** approved by Pietro
-**Context:** COLMAP decodes JPEG with libjpeg-turbo (through OpenImageIO), macOS with ImageIO. The two differ on about 10% of the grey pixels, by up to 10 levels, and no ImageIO option removes the difference: on 100 IMG_2065 frames 6.1% of COLMAP's keypoints had none within 0.5 px on ImageIO's pixels, so S5's 99% could not pass.
+**Context:** COLMAP decodes JPEG with libjpeg-turbo (through OpenImageIO), macOS with ImageIO. On four sampled frames the two differ on 9-15% of the grey pixels, by up to 10 levels, and the ImageIO options tried on one frame did not remove the difference; on 100 IMG_2065 frames 6.1% of COLMAP's keypoints had none within 0.5 px on ImageIO's pixels, so S5's 99% could not pass.
 **Decision:** libjpeg-turbo in StudioCore, frozen as Pietro asked: version 3.2.1, the static library of Homebrew's bottle (944 KB, arm64, macOS 27, SHA-256 `b6430f76…0a9fc`), in `StudioCore/Vendor/CTurboJPEG.xcframework` with its license beside it. Only `SIFTExtractor.Image` uses it; frames, blur and the app stay on ImageIO.
 **Alternatives:** ImageIO, with the 99% checked on identical pixels: no dependency, and IMG_2006 came out as good (247 images, 245 of 247 cameras within 5°/5%), but it changes a Verify criterion. Linking Homebrew's library with `brew pin jpeg-turbo`: 22 installed formulae depend on it, and Homebrew refuses to install or upgrade any that needs a newer version than a pinned one (`formula_installer.rb`). COLMAP keeps loading Homebrew's library, so an upgrade could in principle move the two apart; `RealSIFTCheck` would show it.
 **Sources:** measurements above; [libjpeg-turbo](https://libjpeg-turbo.org/), `turbojpeg.h` (accurate DCT and smooth upsampling are the defaults).
