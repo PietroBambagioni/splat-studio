@@ -16,6 +16,29 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Spikes S1 and S2 pass: SIFT on Metal goes ahead
+**Status:** decided (the checks are those of `METAL_PORT.md`)
+**Context:** before writing our own Metal SIFT, S1 measures the existing port (kryuchenko/colmap-metal) and S2 checks that COLMAP accepts features it did not extract.
+**Measured, S1:** the fork's two SIFT commits (b864e297, 3d0c43e8) applied to COLMAP 4.2.1 instead of its development `main`, so the database is the one Homebrew's COLMAP reads. Built in `spike/tools/colmap-4.2.1-metal-sift` (145 s; no CUDA, GUI, MVS, CGAL or ONNX).
+
+| Extraction, quiet machine | CPU (Homebrew) | Metal, 1 extractor | 4 extractors | 8 extractors |
+|---|---|---|---|---|
+| 100 frames of IMG_2065, two rounds | 15.9, 14.5 s | 7.6, 7.5 s | 3.0, 3.0 s | 2.9, 3.0 s |
+| 1000 frames, one round | 141.5 s | | 28.6 s (4.9×) | |
+
+Several extractors share the GPU with `--FeatureExtraction.gpu_index 0,0,0,0`. Against the CPU features (`spike/scripts/compare_sift.py`), on truck, the 250 IMG_2006 frames and the 1000 of IMG_2065 (7.3M keypoints), two keypoints have no Metal keypoint within 0.5 px, and 99.998% or more also agree in orientation and scale; descriptor distance 0 at the median and at most 1.4 at the 95th percentile (norm 512). `SfMStep` on the Metal features, the rest unchanged:
+
+| | Images | Error | Cameras within 5°/5% |
+|---|---|---|---|
+| truck | 251 of 251 | 0.563 px | 251 of 251 of the 3DGS authors' model |
+| IMG_2006 | 247 of 250 | 0.829 px (CPU features: 247, 0.830 px) | 246 of 247 of the model from CPU features |
+| IMG_2065 | 984 of 1001 | 0.665 px | 984 of 986 of the exhaustive model |
+
+**Measured, S2:** `feature_importer` with an empty file per image (`0 128`) takes 7.1 s on the 1000 frames, on a loaded machine, and makes the same tables, row counts and camera as `feature_extractor`. With features and matches put in from Python (`spike/scripts/replace_features.py`), `geometric_verifier` and `mapper` give 247 images of IMG_2006 at 0.829 px, 246 of 247 cameras within 5°/5%.
+**Decision:** go on with S3. It has to keep several frames in flight: with one, the port is 2× faster than the CPU, below the 4× of the check. S4 creates COLMAP's rows with `feature_importer`.
+**Alternatives:** writing COLMAP's rows ourselves: not needed at 7 s.
+**Sources:** the runs above; [kryuchenko/colmap-metal](https://github.com/kryuchenko/colmap-metal). The reconstructions ran under `nice` with other jobs on the machine, so their stage times are not recorded.
+
 ## 2026-12-22: SIFT and bundle adjustment on Metal enter M2; SIFT is our own code
 **Status:** approved by Pietro
 **Context:** COLMAP's GPU code is CUDA only. On 1000 frames SIFT extraction takes 2.3-2.9 min and global bundle adjustment 3.3 min, both on the CPU. The plan is in `METAL_PORT.md`. It reverses M0's choice not to port COLMAP's CUDA code, made when extraction took ~30 s on 250 frames.

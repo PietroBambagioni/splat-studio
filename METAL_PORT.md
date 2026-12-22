@@ -94,10 +94,14 @@ Each step ends with a check. A failed check stops the part and goes into `DECISI
    scales, descriptor distances), then run the rest of our pipeline on the Metal features and
    `pose_check.py` against the reference models. If the fork's database differs from 4.2.1's, copy the
    features into one made by Homebrew's COLMAP. *Check:* at least 4× faster than the CPU extractor on
-   the 1000 frames, and the M2 criteria still met; otherwise part 1 stops.
+   the 1000 frames, and the M2 criteria still met; otherwise part 1 stops. **Passed on 2026-12-22:**
+   4.9× (28.6 s against 141.5 s) with four extractors in parallel, only 2× with one; numbers in
+   `DECISIONS.md`. So S3 has to overlap the work on several frames from the start.
 2. **S2, spike: COLMAP's rows.** Time `feature_importer` with empty files on the 1000 frames, replace
    keypoints and descriptors from Python, and check that `geometric_verifier` and `mapper` accept the
-   database. *Check:* under 15 s; otherwise we write the rows ourselves.
+   database. *Check:* under 15 s; otherwise we write the rows ourselves. **Passed on 2026-12-22:** 7.1 s,
+   the same rows as the extractor's, and the same IMG_2006 model from the filled database. S4 uses the
+   importer.
 3. **S3, StudioCore: the Metal SIFT.** Kernels for the 2× upsampling, the separable Gaussian blur of
    each level, DoG, extrema with VLFeat's sub-pixel refinement and edge test, orientation histograms,
    descriptors, and the compaction of the surviving keypoints. JPEG decoding and grey conversion on CPU
@@ -178,7 +182,7 @@ be C++ with [metal-cpp](https://developer.apple.com/metal/cpp/) (Apple, Apache-2
    timestamps, with a log line added if needed.
 2. **C1, spike: a CPU baseline.** The same build with Ceres on Accelerate's sparse Cholesky
    (`sparse_linear_algebra_library_type = ACCELERATE_SPARSE`): a few lines. Homebrew's Ceres links
-   Accelerate; whether its sparse solvers are compiled in is part of the check. *Check:* the mapper time
+   Accelerate, and its CMake package lists the `AccelerateSparse` component. *Check:* the mapper time
    on IMG_2065. If this removes most of the bundle adjustment time, part 2 stops, and the question
    becomes whether to ship our build for that alone.
 3. **C2, spike: one variant on Metal.** The runtime and the generator for SIMPLE_RADIAL with every
@@ -224,7 +228,8 @@ run as spikes. C3-C5 follow only if C2 passes and Pietro approves shipping our C
 
 Builds and timings need quiet windows booked in `MACHINE_SHARING.md` (the Root session trains on the GPU
 at night). Building COLMAP needs no new Homebrew package: only CGAL was missing, and it serves the
-meshing we do not use (`CGAL_ENABLED=OFF`).
+meshing we do not use (`CGAL_ENABLED=OFF`). Configure with Homebrew and the system alone in `PATH`:
+with Anaconda's `bin` in it, CMake takes gflags, glog and fmt from there and the binary aborts at start.
 
 ## Decisions for Pietro
 
