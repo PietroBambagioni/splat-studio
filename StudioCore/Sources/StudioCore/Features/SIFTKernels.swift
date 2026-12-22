@@ -10,10 +10,41 @@ enum SIFTKernels {
 
         struct Size { int width, height; };
 
-        // Grey as COLMAP's Bitmap::CloneAsGrey rounds it, in integers.
-        static float grey(device const uchar4* image, int index) {
+        // Grey as COLMAP's Bitmap::CloneAsGrey rounds it, in integers, 0-255.
+        static float greyLevel(device const uchar4* image, int index) {
             const uint3 c = uint3(image[index].rgb);
-            return float((2126 * c.r + 7152 * c.g + 722 * c.b + 5000) / 10000) / 255.0f;
+            return float((2126 * c.r + 7152 * c.g + 722 * c.b + 5000) / 10000);
+        }
+        static float grey(device const uchar4* image, int index) { return greyLevel(image, index) / 255.0f; }
+
+        // The image at a smaller size, as COLMAP's Bitmap::Thumbnail makes it: grey first, then
+        // OpenImageIO's resize with a triangle filter one output pixel in radius, back to 8 bits. From
+        // 3840 to 3200 px many sums fall halfway between two levels, so the operations are the ones of
+        // OpenImageIO's build on arm64, fused multiply-adds included.
+        struct Reduction { int width, height, toWidth, toHeight; };
+        kernel void reduce(constant Reduction& r [[buffer(0)]],
+                           device const uchar4* image [[buffer(1)]],
+                           device uchar4* out [[buffer(2)]],
+                           uint2 g [[thread_position_in_grid]]) {
+            const float2 from = float2(r.width, r.height), to = float2(r.toWidth, r.toHeight);
+            const float2 ratio = to / from;
+            const float2 source = (float2(g) + 0.5f) * (1.0f / to) * from;
+            const float2 pixel = floor(source), offset = source - pixel - 0.5f;
+            const int2 radius = int2(ceil(1.0f / ratio));
+            float2 total = 0;
+            for (int k = -max(radius.x, radius.y); k <= max(radius.x, radius.y); ++k)
+                total += max(1.0f - abs(ratio * (float(k) - offset)), 0.0f);
+            float sum = 0;
+            for (int j = -radius.y; j <= radius.y; ++j) {
+                const float wy = max(1.0f - abs(ratio.y * (float(j) - offset.y)), 0.0f) / total.y;
+                const int row = clamp(int(pixel.y) + j, 0, r.height - 1) * r.width;
+                for (int i = -radius.x; i <= radius.x; ++i) {
+                    const float wx = max(1.0f - abs(ratio.x * (float(i) - offset.x)), 0.0f) / total.x;
+                    const float value = greyLevel(image, row + clamp(int(pixel.x) + i, 0, r.width - 1)) * (1.0f / 255.0f);
+                    sum = fma(wy * wx, value, sum);
+                }
+            }
+            out[g.y * r.toWidth + g.x] = uchar4(uchar3(uchar(clamp(fma(sum, 255.0f, 0.5f), 0.0f, 255.0f))), 255);
         }
 
         // The image at twice its size: even samples are pixels, odd ones the mean of their neighbours.

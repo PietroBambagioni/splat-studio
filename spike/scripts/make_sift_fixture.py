@@ -3,7 +3,7 @@
 The texture is fractal noise with ellipses and rectangles of many sizes on it, so it has features on
 every octave, keypoints with two orientations and strong edges. It is a color JPEG with 4:2:0 chroma,
 like the frames, so the comparison covers the decoder and the grey conversion too. COLMAP extracts it
-on the CPU with its defaults.
+on the CPU with its defaults, and once more reduced to 160 px, as it reduces images above 3200 px.
 
     uv run python scripts/make_sift_fixture.py ../StudioCore/Tests/StudioCoreTests/Fixtures/sift
 """
@@ -51,19 +51,24 @@ def main() -> None:
     output: Path = parser.parse_args().output
     output.mkdir(parents=True, exist_ok=True)
     texture(seed=11).save(output / "texture.jpg", quality=95, subsampling="4:2:0")
+    extract(output, "colmap.db", [])
+    extract(output, "colmap-160.db", ["--FeatureExtraction.max_image_size", "160"])
+
+
+def extract(output: Path, name: str, options: list[str]) -> None:
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(output / "texture.jpg", folder)
         database = Path(folder) / "colmap.db"
         subprocess.run(
             ["colmap", "feature_extractor", "--database_path", database, "--image_path", folder,
-             "--ImageReader.camera_model", "SIMPLE_RADIAL", "--FeatureExtraction.use_gpu", "0"],
+             "--ImageReader.camera_model", "SIMPLE_RADIAL", "--FeatureExtraction.use_gpu", "0", *options],
             check=True, capture_output=True)
         with sqlite3.connect(database) as connection:
             print(connection.execute("SELECT name, rows FROM images JOIN keypoints USING (image_id)").fetchall())
         connection.execute("PRAGMA journal_mode = DELETE")
         connection.execute("VACUUM")
         connection.close()
-        shutil.copy(database, output / "colmap.db")
+        shutil.copy(database, output / name)
 
 
 if __name__ == "__main__":

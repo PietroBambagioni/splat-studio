@@ -36,7 +36,11 @@ public enum SfMError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Sparse reconstruction with COLMAP: SIFT features, matching, then the incremental mapper.
+/// Sparse reconstruction: SIFT features and matching on the GPU, then COLMAP's geometric verification
+/// and incremental mapper.
+///
+/// `SIFTExtractor` gives COLMAP's own features about 10 times faster than its CPU extractor (see
+/// `DECISIONS.md`). COLMAP's `feature_importer` makes the database around them.
 ///
 /// Video frames are matched with their sequential pairs plus the loop pairs a preemptive pass finds
 /// (`loopPairs`): sequential pairs alone split a room filmed with fast turns into pieces, and
@@ -73,7 +77,7 @@ public struct SfMStep: PipelineStep {
     public static let imagesDirectory = "images"
 
     /// COLMAP 4.2 takes the first SIGTERM as a request to stop at its next safe point and save
-    /// partial results (feature extraction ran on for 8 s). A cancelled step discards its output
+    /// partial results (its feature extraction ran on for 8 s). A cancelled step discards its output
     /// anyway, so COLMAP gets SIGKILL soon after.
     static let colmapGracePeriod: Duration = .milliseconds(500)
 
@@ -178,7 +182,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 7
+    public let version = 8
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -201,11 +205,18 @@ public struct SfMStep: PipelineStep {
 
         // One folder per camera, so `single_camera_per_folder` gives each its own intrinsics.
         let images = output.appending(path: Self.imagesDirectory)
+        let emptyFeatures = output.appending(path: "empty-features")
+        var names: [String] = []  // As COLMAP names images: folder and file.
         for frame in frames {
             let image = input.appending(path: BlurStep.imagesDirectory).appending(path: frame.name)
-            let folder = images.appending(path: try Self.cameraFolder(of: frame, image: image))
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: image, to: folder.appending(path: frame.name))
+            let camera = try Self.cameraFolder(of: frame, image: image)
+            for folder in [images, emptyFeatures] {
+                try FileManager.default.createDirectory(at: folder.appending(path: camera), withIntermediateDirectories: true)
+            }
+            let name = "\(camera)/\(frame.name)"
+            try FileManager.default.copyItem(at: image, to: images.appending(path: name))
+            try Data("0 128\n".utf8).write(to: emptyFeatures.appending(path: "\(name).txt"))
+            names.append(name)
         }
         let database = output.appending(path: "database.db").path(percentEncoded: false)
         let sparse = output.appending(path: Self.sparseDirectory)
@@ -213,7 +224,7 @@ public struct SfMStep: PipelineStep {
         try FileManager.default.createDirectory(at: sparse, withIntermediateDirectories: false)
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: false)
 
-        func colmapRun(_ command: String, _ arguments: [String]) async throws {
+        @Sendable func colmapRun(_ command: String, _ arguments: [String]) async throws {
             try await ToolRunner.run(
                 colmap, arguments: [command, "--log_color", "0"] + arguments,
                 log: logs.appending(path: "\(command).log"), gracePeriod: Self.colmapGracePeriod
@@ -225,11 +236,23 @@ public struct SfMStep: PipelineStep {
         }
 
         progress("Extracting features", fraction: 0)
-        try await colmapRun("feature_extractor", [
+        // COLMAP makes the rows of cameras and images, with no features, while the GPU extracts them.
+        async let imported: Void = colmapRun("feature_importer", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
+            "--import_path", emptyFeatures.path(percentEncoded: false),
             "--ImageReader.single_camera_per_folder", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL",
-            "--FeatureExtraction.use_gpu", "0",
         ])
+        var features: [(name: String, features: SIFTExtractor.Features)] = []
+        try await SIFTExtractor().extract(
+            count: names.count, load: { [names] in try .init(contentsOf: images.appending(path: names[$0])) }
+        ) { index, extracted in
+            features.append((names[index], extracted))
+            progress("Extracting features", fraction: Double(features.count) / Double(names.count))
+        }
+        try await imported
+        try ColmapDatabase(at: URL(filePath: database)).writeFeatures(features)
+        features = []
+        try FileManager.default.removeItem(at: emptyFeatures)
         // Matched on the GPU (`GPUMatcher`), then verified by COLMAP's `geometric_verifier`: COLMAP
         // matches on the GPU only with CUDA, and its CPU brute force took 18 of the 20 minutes of a
         // sequential run on 301 images (train).
@@ -283,17 +306,9 @@ public struct SfMStep: PipelineStep {
             .write(to: output.appending(path: SfMReport.fileName))
     }
 
-    /// Progress from a line of COLMAP 4.2.1's log, e.g. `Processed file [12/250]`. `images` is the
+    /// Progress from a line of COLMAP 4.2.1's log, e.g. `Processing batch [3/10]`. `images` is the
     /// number of images given to COLMAP: the mapper's lines carry no total.
     static func progress(in line: String, images: Int) -> (stage: String, fraction: Double?)? {
-        func fraction(after marker: String) -> Double? {
-            guard let range = line.range(of: marker),
-                  let match = line[range.upperBound...].firstMatch(of: /\[(\d+)\/(\d+)/),
-                  let done = Double(match.1), let total = Double(match.2), total > 0
-            else { return nil }
-            return done / total
-        }
-        if let value = fraction(after: "Processed file ") { return ("Extracting features", value) }
         // Geometric verification prints "Processing batch [i/n]" as each batch starts.
         if let match = line.firstMatch(of: /Processing batch \[(\d+)\/(\d+)\]/),
            let batch = Double(match.1), let batches = Double(match.2), batches > 0 {

@@ -7,6 +7,7 @@ public enum ColmapDatabaseError: Error, Equatable, LocalizedError {
     case corruptDescriptors(imageID: Int64)
     case unsupportedKeypoints(imageID: Int64, columns: Int64)
     case corruptKeypoints(imageID: Int64)
+    case missingImage(name: String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,12 +18,13 @@ public enum ColmapDatabaseError: Error, Equatable, LocalizedError {
         case .unsupportedKeypoints(let id, let columns):
             "Image \(id) has keypoints with \(columns) columns; only COLMAP 4's six, with an affine shape, are supported."
         case .corruptKeypoints(let id): "The keypoints of image \(id) do not match its descriptors."
+        case .missingImage(let name): "COLMAP did not import the image \(name)."
         }
     }
 }
 
-/// The parts of a COLMAP 4.2.1 `database.db` the GPU matcher needs: SIFT descriptors and keypoint
-/// scales in, raw matches out. Schema from `colmap/scene/database_sqlite.cc`.
+/// The parts of a COLMAP 4.2.1 `database.db` that extraction and the GPU matcher need: features and raw
+/// matches out, SIFT descriptors and keypoint scales in. Schema from `colmap/scene/database_sqlite.cc`.
 final class ColmapDatabase {
     struct Descriptors: Sendable {
         let imageID: Int64
@@ -145,6 +147,46 @@ final class ColmapDatabase {
                     sqlite3_bind_blob(statement, 3, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
                 }
                 guard bound == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw lastError() }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Writes images' features over the empty rows `feature_importer` made, keypoints as `keypointScales`
+    /// describes them. Images go by name, which Swift compares whatever its Unicode form: the file
+    /// system may have given COLMAP a decomposed one.
+    func writeFeatures(_ images: [(name: String, features: SIFTExtractor.Features)]) throws {
+        let ids = Dictionary(
+            try query("SELECT name, image_id FROM images") { (String(cString: sqlite3_column_text($0, 0)), sqlite3_column_int64($0, 1)) },
+            uniquingKeysWith: { first, _ in first })
+        try execute("BEGIN")
+        do {
+            let keypoints = try prepare("INSERT OR REPLACE INTO keypoints (image_id, rows, cols, data) VALUES (?, ?, 6, ?)")
+            defer { sqlite3_finalize(keypoints) }
+            let descriptors = try prepare(
+                "INSERT OR REPLACE INTO descriptors (image_id, rows, cols, data, type) VALUES (?, ?, \(Self.siftDimension), ?, \(Self.siftType))")
+            defer { sqlite3_finalize(descriptors) }
+            func write(_ statement: OpaquePointer, _ id: Int64, rows: Int, _ data: UnsafeRawBufferPointer) throws {
+                sqlite3_reset(statement)
+                sqlite3_bind_int64(statement, 1, id)
+                sqlite3_bind_int64(statement, 2, Int64(rows))
+                let bound = sqlite3_bind_blob(
+                    statement, 3, data.baseAddress, Int32(data.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                guard bound == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw lastError() }
+            }
+            for (name, features) in images {
+                guard let id = ids[name] else { throw ColmapDatabaseError.missingImage(name: name) }
+                let count = features.keypoints.count
+                guard count > 0 else { continue }  // Its rows are empty already.
+                let shapes = features.keypoints.flatMap { k in
+                    let (c, s) = (k.scale * cos(k.orientation), k.scale * sin(k.orientation))
+                    return [k.x, k.y, c, -s, s, c]
+                }
+                try shapes.withUnsafeBytes { try write(keypoints, id, rows: count, $0) }
+                try features.descriptors.withUnsafeBytes { try write(descriptors, id, rows: count, $0) }
             }
             try execute("COMMIT")
         } catch {

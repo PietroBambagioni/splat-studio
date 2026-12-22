@@ -8,7 +8,6 @@ struct SfMStepTests {
     @Test func progressFromCOLMAPLogLines() throws {
         // Lines as COLMAP 4.2.1 prints them with --log_color 0.
         let cases: [(String, String, Double?)] = [
-            ("I20261210 00:24:03.432778 0x16c293000 feature_extraction.cc:270] Processed file [1/250]", "Extracting features", 1.0 / 250),
             ("I20261210 00:52:41.1 0x16b913000 pairing.cc:996] Processing batch [3/10]", "Verifying matches", 0.2),
             ("I20261210 09:10:00.1 0x1 incremental_pipeline.cc:620] Registering image #99 (num_reg_frames=87)", "Mapping", 87.0 / 250),
         ]
@@ -17,8 +16,7 @@ struct SfMStepTests {
             #expect(parsed.stage == stage)
             #expect(parsed.fraction == fraction)
         }
-        #expect(SfMStep.progress(in: "I2026 sift.cc:764] Creating SIFT CPU feature extractor", images: 250) == nil)
-        #expect(SfMStep.progress(in: "Processed file [x/250]", images: 250) == nil)
+        #expect(SfMStep.progress(in: "feature_extraction.cc:568] Processing file [1/250]", images: 250) == nil)
         #expect(SfMStep.progress(in: "Processing batch [3/0]", images: 250) == nil)
         #expect(SfMStep.progress(in: "incremental_pipeline.cc:620] Registering image #1 (num_reg_frames=2)", images: 0) == nil)
     }
@@ -158,7 +156,8 @@ struct RealSfMCheck {
     }
 }
 
-/// Cancels the SfM step of a real project while COLMAP extracts features, then reruns it. The
+/// Cancels the SfM step of a real project while features are extracted and COLMAP imports the images,
+/// then reruns it. The
 /// project must have frames and blur done; it is changed, so pass a copy (`cp -c -R`).
 ///
 ///     STUDIOCORE_CANCEL_PROJECT=/path/to/project/copy swift test --filter RealSfMCancelCheck

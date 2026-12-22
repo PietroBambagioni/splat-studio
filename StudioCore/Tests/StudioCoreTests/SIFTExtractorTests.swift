@@ -42,7 +42,7 @@ private func distance(_ a: SIFTExtractor.Features, _ i: Int, _ b: SIFTExtractor.
     return Double(sum).squareRoot()
 }
 
-private func turn(_ a: Float, _ b: Float) -> Double {
+func turn(_ a: Float, _ b: Float) -> Double {
     abs(remainder(Double(a - b), 2 * .pi))
 }
 
@@ -53,7 +53,8 @@ func colmapFeatures(at url: URL) throws -> [String: SIFTExtractor.Features] {
     let sql = """
         SELECT i.name, k.data, d.data FROM images i JOIN keypoints k USING (image_id) JOIN descriptors d USING (image_id)
         """
-    try #require(sqlite3_open_v2(url.path(percentEncoded: false), &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+    // COLMAP leaves its databases in WAL mode, which SQLite cannot open read-only.
+    try #require(sqlite3_open_v2(url.path(percentEncoded: false), &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
     try #require(sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK)
     func blob(_ column: Int32) -> UnsafeRawBufferPointer {
         UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, column), count: Int(sqlite3_column_bytes(statement, column)))
@@ -62,10 +63,10 @@ func colmapFeatures(at url: URL) throws -> [String: SIFTExtractor.Features] {
     while sqlite3_step(statement) == SQLITE_ROW {
         let values = blob(1)
         result[String(cString: sqlite3_column_text(statement, 0))] = .init(
-            // x, y and the affine shape a11, a12, a21, a22: scale times a rotation.
+            // x, y and the affine shape a11, a12, a21, a22: a rotation, with its columns times the scale.
             keypoints: stride(from: 0, to: values.count, by: 24).map { row in
                 let v = (0..<6).map { values.loadUnaligned(fromByteOffset: row + 4 * $0, as: Float.self) }
-                return .init(x: v[0], y: v[1], scale: hypot(v[2], v[4]), orientation: atan2(v[4], v[2]))
+                return .init(x: v[0], y: v[1], scale: (hypot(v[2], v[4]) + hypot(v[3], v[5])) / 2, orientation: atan2(v[4], v[2]))
             },
             descriptors: Array(blob(2)))
     }
@@ -75,10 +76,12 @@ func colmapFeatures(at url: URL) throws -> [String: SIFTExtractor.Features] {
 struct SIFTExtractorTests {
     let fixture = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/sift")
 
-    @Test func reproducesCOLMAPOnATexture() async throws {
+    @Test(arguments: [("colmap.db", 3200), ("colmap-160.db", 160)])
+    func reproducesCOLMAPOnATexture(database: String, maxImageSize: Int) async throws {
         // Made by spike/scripts/make_sift_fixture.py. Same features in the same order.
-        let expected = try #require(try colmapFeatures(at: fixture.appending(path: "colmap.db"))["texture.jpg"])
-        let features = try await SIFTExtractor().extract(.init(contentsOf: fixture.appending(path: "texture.jpg")))
+        let expected = try #require(try colmapFeatures(at: fixture.appending(path: database))["texture.jpg"])
+        let features = try await SIFTExtractor(maxImageSize: maxImageSize)
+            .extract(.init(contentsOf: fixture.appending(path: "texture.jpg")))
 
         try #require(features.keypoints.count == expected.keypoints.count)
         var farthest = 0.0, distances: [Double] = []

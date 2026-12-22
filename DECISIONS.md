@@ -16,6 +16,19 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: `SfMStep` extracts with the Metal SIFT
+**Status:** decided (step S4 of `METAL_PORT.md`)
+**Context:** the step ran `feature_extractor` on the CPU. S3 made the same features on the GPU; the database around them has to stay COLMAP's.
+**Decision:** `feature_importer`, given an empty feature file per image, writes cameras, rigs, frames and images while `SIFTExtractor` works, and `ColmapDatabase.writeFeatures` then fills in keypoints and descriptors. The step's version is 8; the session working on geometric verification uses the same number, so projects recompute their SfM once for both changes. Images with a side over 3200 px are reduced first, as COLMAP does.
+- Features go to images by name, compared whatever the Unicode form: the frames of `caffè.MOV` reached COLMAP with a decomposed name, and a comparison by bytes would have failed the step.
+- From 3840 to 3200 px, the only reduction the app's settings lead to for video, many sums fall halfway between two grey levels. With ordinary arithmetic 86 of COLMAP's 79,195 keypoints had none of ours within 0.5 px; with OpenImageIO's own operations, fused multiply-adds included, none.
+**Measured:**
+- A mixed project of 38 images (video frames under an accented name, photos with and without EXIF, photos of 3840 px): every table `feature_extractor` fills has the same rows, and cameras, focal lengths and grouping are equal.
+- IMG_2006, step from start to end: 247 of 250 images, 0.829 px, 245 of 247 cameras within 5°/5% of the model from COLMAP's features. Extraction takes 3.4 s, database included, on a machine in use.
+- 90 truck photos through frames, blur, SfM and undistortion: 90 registered, 0.487 px. Cancelled during extraction, the step returns in 0.03 s, leaves no COLMAP process and runs again.
+**Alternatives:** writing COLMAP's camera, rig and frame rows ourselves: no second decoding of the images, but its EXIF and camera rules would be ours to keep in step with COLMAP's. Reducing with Accelerate: another filter, so other features.
+**Sources:** COLMAP 4.2.1 (`feature_extraction.cc`, `bitmap.cc`); OpenImageIO 3.2.3.0 ([`imagebufalgo_xform.cpp`](https://github.com/AcademySoftwareFoundation/OpenImageIO/blob/v3.2.3.0/src/libOpenImageIO/imagebufalgo_xform.cpp), `filter.cpp`).
+
 ## 2026-12-22: SIFT on Metal in StudioCore: 10× COLMAP's CPU extraction, same features
 **Status:** decided (step S3 of `METAL_PORT.md`)
 **Context:** S3 ports COLMAP's CPU SIFT (VLFeat, COLMAP's defaults) to Metal as `SIFTExtractor`. `SfMStep` uses it from S4 on.

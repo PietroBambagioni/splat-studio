@@ -20,7 +20,7 @@ public enum SIFTExtractorError: Error, Equatable, LocalizedError {
 }
 
 /// SIFT features on the GPU, as COLMAP 4.2.1's CPU extractor computes them with its defaults
-/// (VLFeat's `sift.c`): image upsampled 2×, 4 octaves of 3 levels, peak threshold 0.02 / 3, edge
+/// (VLFeat's `sift.c`): image reduced to 3200 px, upsampled 2×, 4 octaves of 3 levels, peak threshold 0.02 / 3, edge
 /// threshold 10, up to 2 orientations, RootSIFT in uint8, features in COLMAP's order.
 ///
 /// The GPU builds the Gaussian pyramid, finds extrema, assigns orientations and describes; the
@@ -104,19 +104,22 @@ final class SIFTExtractor: Sendable {
 
     // Mirrored in `SIFTKernels.source`.
     private struct Size { var width, height: Int32 }
+    private struct Reduction { var width, height, toWidth, toHeight: Int32 }
     private struct Filter { var width, height, radius, vertical: Int32 }
     private struct Search { var width, height: Int32; var level, capacity: UInt32; var threshold: Float }
     private struct Extremum { var x, y: UInt16; var level: UInt32 }
     private struct OctaveKeypoint { var x, y, sigma, angle: Float; var offset: UInt32; var width, height: Int32 }
 
     private let maxFeatures: Int
+    private let maxImageSize: Int
     private let device: any MTLDevice
     private let queue: any MTLCommandQueue
-    private let upsample, downsample, convolve, findExtrema, orient, describe: any MTLComputePipelineState
+    private let reduce, upsample, downsample, convolve, findExtrema, orient, describe: any MTLComputePipelineState
     private let workspaces = Mutex<[Workspace]>([])
 
-    /// Above `maxFeatures` keypoints, COLMAP drops the finest levels, whole.
-    init(maxFeatures: Int = 8192) throws {
+    /// Above `maxFeatures` keypoints, COLMAP drops the finest levels, whole. Images with a side longer
+    /// than `maxImageSize` are reduced first; keypoints refer to the full image all the same.
+    init(maxFeatures: Int = 8192, maxImageSize: Int = 3200) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SIFTExtractorError.noDevice
         }
@@ -126,7 +129,8 @@ final class SIFTExtractor: Sendable {
         func pipeline(_ name: String) throws -> any MTLComputePipelineState {
             try device.makeComputePipelineState(function: library.makeFunction(name: name)!)
         }
-        (self.maxFeatures, self.device, self.queue) = (maxFeatures, device, queue)
+        (self.maxFeatures, self.maxImageSize, self.device, self.queue) = (maxFeatures, maxImageSize, device, queue)
+        reduce = try pipeline("reduce")
         upsample = try pipeline("upsample")
         downsample = try pipeline("downsample")
         convolve = try pipeline("convolve")
@@ -160,10 +164,13 @@ final class SIFTExtractor: Sendable {
     }
 
     func extract(_ image: Image) async throws -> Features {
+        let reduction = min(Double(maxImageSize) / Double(max(image.width, image.height)), 1)
+        let width = Int((Double(image.width) * reduction).rounded())
+        let height = Int((Double(image.height) * reduction).rounded())
         let reused = workspaces.withLock { free in
-            free.firstIndex { $0.width == image.width && $0.height == image.height }.map { free.remove(at: $0) }
+            free.firstIndex { $0.width == width && $0.height == height }.map { free.remove(at: $0) }
         }
-        let workspace = try reused ?? Workspace(device: device, width: image.width, height: image.height)
+        let workspace = try reused ?? Workspace(device: device, width: width, height: height)
         defer {
             workspaces.withLock { free in
                 free.append(workspace)
@@ -186,10 +193,14 @@ final class SIFTExtractor: Sendable {
             }
         }
         guard !oriented.isEmpty else { return Features() }
+        let toFull = SIMD2(Float(image.width) / Float(width), Float(image.height) / Float(height))
         return Features(
             keypoints: oriented.map { keypoint in
                 let scale = keypoint.octaveScale, k = keypoint.inOctave
-                return Keypoint(x: k.x * scale + 0.5, y: k.y * scale + 0.5, scale: k.sigma * scale, orientation: k.angle)
+                return Keypoint(
+                    x: (k.x * scale + 0.5) * toFull.x, y: (k.y * scale + 0.5) * toFull.y,
+                    // The rounded sides make the two ratios differ a little. COLMAP too takes their mean.
+                    scale: k.sigma * scale * (toFull.x + toFull.y) / 2, orientation: k.angle)
             },
             descriptors: try await run(describe, oriented.map(\.inOctave), in: workspace, outputs: 128))
     }
@@ -198,14 +209,27 @@ final class SIFTExtractor: Sendable {
 
     private func buildPyramid(of image: Image, in workspace: Workspace) async throws {
         precondition(image.pixels.count == image.width * image.height * 4)
-        guard let pixels = device.makeBuffer(bytes: image.pixels, length: image.pixels.count, options: .storageModeShared),
+        guard var pixels = device.makeBuffer(bytes: image.pixels, length: image.pixels.count, options: .storageModeShared),
               let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder()
         else { throw SIFTExtractorError.allocationFailed }
         workspace.extremaCount.contents().storeBytes(of: 0, as: UInt32.self)
+        if (image.width, image.height) != (workspace.width, workspace.height) {
+            guard let reduced = device.makeBuffer(length: workspace.width * workspace.height * 4, options: .storageModePrivate)
+            else { throw SIFTExtractorError.allocationFailed }
+            var reduction = Reduction(
+                width: Int32(image.width), height: Int32(image.height),
+                toWidth: Int32(workspace.width), toHeight: Int32(workspace.height))
+            encoder.setComputePipelineState(reduce)
+            encoder.setBytes(&reduction, length: MemoryLayout<Reduction>.stride, index: 0)
+            encoder.setBuffer(pixels, offset: 0, index: 1)
+            encoder.setBuffer(reduced, offset: 0, index: 2)
+            dispatch(encoder, workspace.width, workspace.height)
+            pixels = reduced
+        }
 
         for (index, octave) in workspace.octaves.enumerated() {
             if index == 0 {
-                var size = Size(width: Int32(image.width), height: Int32(image.height))
+                var size = Size(width: Int32(workspace.width), height: Int32(workspace.height))
                 encoder.setComputePipelineState(upsample)
                 encoder.setBytes(&size, length: MemoryLayout<Size>.stride, index: 0)
                 encoder.setBuffer(pixels, offset: 0, index: 1)
