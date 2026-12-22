@@ -58,8 +58,8 @@ exit code.
 Checks on real data are test suites that run only when their environment variables are set (they
 need COLMAP, Brush or captures, and take seconds to minutes); the variables are documented above
 each suite: `RealMediaChecks`, `RealColmapModelCheck`, `RealGPUMatcherCheck`, `RealSfMCheck`,
-`RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`, `RealColmapIdentityCheck`. Use `-c release`
-for timings. Put their output in `video/`.
+`RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`, `RealColmapIdentityCheck`,
+`RealLoopPairsCheck`. Use `-c release` for timings. Put their output in `video/`.
 
 If `swift test` fails to spawn `metal` under `/var/run/com.apple.security.cryptexd/mnt/`, the Metal
 Toolchain was mounted again under a new name while SwiftPM's cached build description still points to

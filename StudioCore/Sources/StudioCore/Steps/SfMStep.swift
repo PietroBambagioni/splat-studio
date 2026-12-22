@@ -38,6 +38,10 @@ public enum SfMError: Error, Equatable, LocalizedError {
 
 /// Sparse reconstruction with COLMAP: SIFT features, matching, then the incremental mapper.
 ///
+/// Video frames are matched with their sequential pairs plus the loop pairs a preemptive pass finds
+/// (`loopPairs`): sequential pairs alone split a room filmed with fast turns into pieces, and
+/// matching every pair took 3 hours on 1000 frames (see `DECISIONS.md`).
+///
 /// The incremental mapper, not `global_mapper` (GLOMAP): rotation averaging flipped 80-100 truck
 /// cameras and folded IMG_2006 under exhaustive matching. The relaxed registration (10 inliers,
 /// ratio 0.1, 5 trials) keeps video in one model, where the defaults split IMG_2006 into three.
@@ -46,7 +50,8 @@ public enum SfMError: Error, Equatable, LocalizedError {
 /// COLMAP camera per `cameraFolder`), `database.db`, `sparse/<n>/`, `sfm.json` and `logs/`.
 public struct SfMStep: PipelineStep {
     public enum Matcher: String, Codable, Sendable {
-        /// Sequential when any frame comes from a video, exhaustive when all are photos.
+        /// Sequential pairs plus loop pairs when any frame comes from a video, exhaustive when all
+        /// are photos.
         case automatic
         /// Each frame, in name order, against the frames 1, 2, 4… 2^(overlap-1) places later, as
         /// COLMAP's sequential pairing with quadratic overlap: for video.
@@ -72,12 +77,53 @@ public struct SfMStep: PipelineStep {
     /// anyway, so COLMAP gets SIGKILL soon after.
     static let colmapGracePeriod: Duration = .milliseconds(500)
 
-    /// The matcher `requested` resolves to. Exhaustive matching on video found false loop
-    /// closures (see `DECISIONS.md`), so it is chosen automatically only when there is no
-    /// sequence to follow; mixed projects match sequentially.
-    static func matcher(_ requested: Matcher, for frames: [FrameIndex.Frame]) -> Matcher {
-        guard requested == .automatic else { return requested }
-        return frames.allSatisfy { $0.time == nil } ? .exhaustive : .sequential
+    /// The pairs a run matches.
+    enum Pairing: Equatable {
+        case sequential
+        /// Sequential pairs and `loopPairs`.
+        case sequentialAndLoops
+        case exhaustive
+    }
+
+    /// The pairs `requested` resolves to. Automatic matching adds loop pairs to the sequential
+    /// ones when there is a sequence to follow, mixed projects included, and matches every pair
+    /// of photos: matching every pair costs hours on a long video (see `DECISIONS.md`).
+    static func pairing(_ requested: Matcher, for frames: [FrameIndex.Frame]) -> Pairing {
+        switch requested {
+        case .automatic: frames.allSatisfy { $0.time == nil } ? .exhaustive : .sequentialAndLoops
+        case .sequential: .sequential
+        case .exhaustive: .exhaustive
+        }
+    }
+
+    /// Features per image in the preemptive pass, and matches among them for a loop pair. Chosen
+    /// on the 1000 frames of IMG_2065 and checked on IMG_2006 (see `DECISIONS.md`).
+    static let loopFeatures = 512
+    static let loopMinMatches = 8
+
+    /// Pairs worth matching in full, as preemptive matching finds them (Wu, 3DV 2013): every pair
+    /// matched on the `features` largest-scale features of its images, kept with `minMatches` or
+    /// more matches. Returns index pairs into `images`, the smaller first. `scales` are keypoint
+    /// scales by image id (`ColmapDatabase.keypointScales()`).
+    static func loopPairs(
+        _ images: [ColmapDatabase.Descriptors], scales: [Int64: [Float]], features: Int = loopFeatures,
+        minMatches: Int = loopMinMatches, progress: (Double) -> Void = { _ in }
+    ) throws -> [(Int, Int)] {
+        let largest = try images.map { try $0.largestScale(features, scales: scales[$0.imageID] ?? []) }
+        let index = Dictionary(uniqueKeysWithValues: images.enumerated().map { ($1.imageID, $0) })
+        return try GPUMatcher(options: .init(minMatches: minMatches)).matchExhaustive(largest, progress: progress)
+            .compactMap { pair in index[pair.a].flatMap { a in index[pair.b].map { (a, $0) } } }
+    }
+
+    /// `sequential` partners (as `sequentialPartners` gives them) joined with `loops`, each pair
+    /// once, under its smaller index.
+    static func joinedPartners(_ sequential: [[Int]], loops: [(Int, Int)]) -> [[Int]] {
+        var partners = Array(repeating: Set<Int>(), count: sequential.count)
+        for (image, list) in sequential.enumerated() {
+            for other in list { partners[min(image, other)].insert(max(image, other)) }
+        }
+        for (a, b) in loops where a != b { partners[min(a, b)].insert(max(a, b)) }
+        return partners.map { $0.sorted() }
     }
 
     /// The sequential pairs of COLMAP 4.2.1 (`SequentialPairGenerator`, quadratic overlap, no rigs):
@@ -121,7 +167,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 5
+    public let version = 6
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -181,11 +227,18 @@ public struct SfMStep: PipelineStep {
             let store = try ColmapDatabase(at: URL(filePath: database))
             let descriptors = try store.descriptors()
             let report = { (fraction: Double) in progress("Matching features", fraction: fraction) }
-            let pairs = switch Self.matcher(parameters.matcher, for: frames) {
-            case .automatic, .sequential:
+            let sequential = { Self.sequentialPartners(names: descriptors.map(\.name), overlap: parameters.overlap) }
+            let pairs = switch Self.pairing(parameters.matcher, for: frames) {
+            case .sequential:
+                try GPUMatcher().match(descriptors, partners: sequential(), progress: report)
+            case .sequentialAndLoops:
                 try GPUMatcher().match(
                     descriptors,
-                    partners: Self.sequentialPartners(names: descriptors.map(\.name), overlap: parameters.overlap),
+                    partners: Self.joinedPartners(
+                        sequential(),
+                        loops: try Self.loopPairs(descriptors, scales: store.keypointScales()) {
+                            progress("Finding loop pairs", fraction: $0)
+                        }),
                     progress: report)
             case .exhaustive:
                 try GPUMatcher().matchExhaustive(descriptors, progress: report)

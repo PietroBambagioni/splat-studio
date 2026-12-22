@@ -5,6 +5,8 @@ public enum ColmapDatabaseError: Error, Equatable, LocalizedError {
     case sqlite(String)
     case unsupportedDescriptors(imageID: Int64, type: Int64, columns: Int64)
     case corruptDescriptors(imageID: Int64)
+    case unsupportedKeypoints(imageID: Int64, columns: Int64)
+    case corruptKeypoints(imageID: Int64)
 
     public var errorDescription: String? {
         switch self {
@@ -12,12 +14,15 @@ public enum ColmapDatabaseError: Error, Equatable, LocalizedError {
         case .unsupportedDescriptors(let id, let type, let columns):
             "Image \(id) has descriptors of type \(type) with \(columns) columns; only uint8 SIFT (128) is supported."
         case .corruptDescriptors(let id): "The descriptors of image \(id) are shorter than their size says."
+        case .unsupportedKeypoints(let id, let columns):
+            "Image \(id) has keypoints with \(columns) columns; only COLMAP 4's six, with an affine shape, are supported."
+        case .corruptKeypoints(let id): "The keypoints of image \(id) do not match its descriptors."
         }
     }
 }
 
-/// The parts of a COLMAP 4.2.1 `database.db` the GPU matcher needs: SIFT descriptors in, raw
-/// matches out. Schema from `colmap/scene/database_sqlite.cc`.
+/// The parts of a COLMAP 4.2.1 `database.db` the GPU matcher needs: SIFT descriptors and keypoint
+/// scales in, raw matches out. Schema from `colmap/scene/database_sqlite.cc`.
 final class ColmapDatabase {
     struct Descriptors: Sendable {
         let imageID: Int64
@@ -25,6 +30,18 @@ final class ColmapDatabase {
         /// Row-major, `count` × 128.
         let values: [UInt8]
         var count: Int { values.count / ColmapDatabase.siftDimension }
+
+        /// The descriptors of the `limit` largest-scale features, largest first, ties in feature
+        /// order. `scales` gives each feature's scale in row order (`keypointScales()`).
+        func largestScale(_ limit: Int, scales: [Float]) throws -> Descriptors {
+            guard scales.count == count else { throw ColmapDatabaseError.corruptKeypoints(imageID: imageID) }
+            let order = scales.indices.sorted { scales[$0] != scales[$1] ? scales[$0] > scales[$1] : $0 < $1 }
+            let dimension = ColmapDatabase.siftDimension
+            var kept: [UInt8] = []
+            kept.reserveCapacity(min(limit, count) * dimension)
+            for row in order.prefix(limit) { kept += values[row * dimension..<(row + 1) * dimension] }
+            return Descriptors(imageID: imageID, name: name, values: kept)
+        }
     }
 
     static let siftDimension = 128
@@ -73,6 +90,30 @@ final class ColmapDatabase {
             }
             return Descriptors(imageID: id, name: name, values: Array(UnsafeRawBufferPointer(start: blob, count: length)))
         }
+    }
+
+    /// The scale of every keypoint by image id, in the row order of the image's descriptors.
+    /// COLMAP 4.2.1 stores a keypoint as x, y and its affine shape a11, a12, a21, a22, and takes
+    /// the mean of the shape's column norms as its scale (`FeatureKeypoint::ComputeScale`).
+    func keypointScales() throws -> [Int64: [Float]] {
+        let rows = try query("SELECT image_id, rows, cols, data FROM keypoints") { statement -> (Int64, [Float]) in
+            let id = sqlite3_column_int64(statement, 0)
+            let count = Int(sqlite3_column_int64(statement, 1))
+            guard count > 0 else { return (id, []) }
+            let columns = sqlite3_column_int64(statement, 2)
+            guard columns == 6 else { throw ColmapDatabaseError.unsupportedKeypoints(imageID: id, columns: columns) }
+            var values = [Float](repeating: 0, count: count * 6)
+            let length = values.count * MemoryLayout<Float>.size
+            guard Int(sqlite3_column_bytes(statement, 3)) >= length, let blob = sqlite3_column_blob(statement, 3) else {
+                throw ColmapDatabaseError.corruptKeypoints(imageID: id)
+            }
+            values.withUnsafeMutableBytes { $0.copyMemory(from: UnsafeRawBufferPointer(start: blob, count: length)) }
+            return (id, (0..<count).map { row in
+                let a11 = values[row * 6 + 2], a12 = values[row * 6 + 3], a21 = values[row * 6 + 4], a22 = values[row * 6 + 5]
+                return 0.5 * ((a11 * a11 + a21 * a21).squareRoot() + (a12 * a12 + a22 * a22).squareRoot())
+            })
+        }
+        return Dictionary(rows, uniquingKeysWith: { first, _ in first })
     }
 
     /// Raw matches by pair id, as (index in the image with the smaller id, index in the other).

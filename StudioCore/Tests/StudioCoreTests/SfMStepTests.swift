@@ -64,15 +64,16 @@ struct SfMStepTests {
         #expect(try folder(photo("f.jpg", width: 64, height: 32, model: nil)) == "Photos 64x32")
     }
 
-    @Test func automaticMatchingIsSequentialForVideoAndExhaustiveForPhotos() {
+    @Test func automaticMatchingAddsLoopPairsForVideoAndIsExhaustiveForPhotos() {
         let video = FrameIndex.Frame(name: "v_00001.jpg", source: "v.mov", time: 0.5, group: 0)
         let photo = FrameIndex.Frame(name: "p.jpg", source: "p.jpg", time: nil, group: nil)
         #expect(SfMStep.Parameters().matcher == .automatic)
-        #expect(SfMStep.matcher(.automatic, for: [video, video]) == .sequential)
-        #expect(SfMStep.matcher(.automatic, for: [photo, photo]) == .exhaustive)
-        #expect(SfMStep.matcher(.automatic, for: [photo, video]) == .sequential)
-        #expect(SfMStep.matcher(.exhaustive, for: [video]) == .exhaustive)
-        #expect(SfMStep.matcher(.sequential, for: [photo]) == .sequential)
+        #expect(SfMStep.pairing(.automatic, for: [video, video]) == .sequentialAndLoops)
+        #expect(SfMStep.pairing(.automatic, for: [photo, photo]) == .exhaustive)
+        #expect(SfMStep.pairing(.automatic, for: [photo, video]) == .sequentialAndLoops)
+        #expect(SfMStep.pairing(.exhaustive, for: [video]) == .exhaustive)
+        #expect(SfMStep.pairing(.sequential, for: [video]) == .sequential)
+        #expect(SfMStep.pairing(.sequential, for: [photo]) == .sequential)
     }
 
     @Test func missingFrameIndexFails() async throws {
