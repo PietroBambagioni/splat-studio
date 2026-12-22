@@ -23,17 +23,9 @@ func writeVideo(
         AVVideoHeightKey: height,
     ])
     input.transform = transform
-    let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
-    try writer.start()
-    writer.startSession(atSourceTime: .zero)
-    for index in 0..<frameCount {
-        let buffer = try pixelBuffer(width: width, height: height, pattern: pattern(index))
-        try await receiver.append(
-            CVReadOnlyPixelBuffer(unsafeBuffer: buffer), with: CMTime(value: CMTimeValue(index), timescale: fps))
+    try await write(writer, input: input, frameCount: frameCount, timescale: fps) {
+        try pixelBuffer(width: width, height: height, pattern: pattern($0))
     }
-    receiver.finish()
-    await writer.finishWriting()
-    if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
 }
 
 /// Writes a 10-bit HEVC movie tagged HLG BT.2020 whose frames are vertical gray bands with the
@@ -51,12 +43,28 @@ func writeHLGVideo(to url: URL, width: Int, height: Int, frameCount: Int, levels
         ],
         AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String],
     ])
+    try await write(writer, input: input, frameCount: frameCount, timescale: 30) { _ in
+        try hlgPixelBuffer(width: width, height: height, levels: levels)
+    }
+}
+
+/// Appends frame `i` at time i / `timescale` until `frameCount`, then finishes the file. Polls with
+/// `appendImmediately`: the receiver's async `append` sometimes never returned while Brush trained,
+/// as also reported on Apple's forums (thread 813867).
+private func write(
+    _ writer: AVAssetWriter, input: AVAssetWriterInput, frameCount: Int, timescale: Int32,
+    frame: (Int) throws -> CVPixelBuffer
+) async throws {
     let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
     try writer.start()
     writer.startSession(atSourceTime: .zero)
     for index in 0..<frameCount {
-        let buffer = try hlgPixelBuffer(width: width, height: height, levels: levels)
-        try await receiver.append(CVReadOnlyPixelBuffer(unsafeBuffer: buffer), with: CMTime(value: CMTimeValue(index), timescale: 30))
+        let buffer = CVReadOnlyPixelBuffer(unsafeBuffer: try frame(index))
+        let time = CMTime(value: CMTimeValue(index), timescale: timescale)
+        while try !receiver.appendImmediately(buffer, with: time) {
+            if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            try await Task.sleep(for: .milliseconds(1))
+        }
     }
     receiver.finish()
     await writer.finishWriting()
