@@ -36,7 +36,8 @@ public enum SfMError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Sparse reconstruction with COLMAP: SIFT features, matching, then the incremental mapper.
+/// Sparse reconstruction: COLMAP's SIFT features, matching and geometric verification on the GPU, then
+/// COLMAP's incremental mapper.
 ///
 /// Video frames are matched with their sequential pairs plus the loop pairs a preemptive pass finds
 /// (`loopPairs`): sequential pairs alone split a room filmed with fast turns into pieces, and
@@ -178,7 +179,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 7
+    public let version = 8
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -230,9 +231,9 @@ public struct SfMStep: PipelineStep {
             "--ImageReader.single_camera_per_folder", "1", "--ImageReader.camera_model", "SIMPLE_RADIAL",
             "--FeatureExtraction.use_gpu", "0",
         ])
-        // Matched on the GPU (`GPUMatcher`), then verified by COLMAP's `geometric_verifier`: COLMAP
-        // matches on the GPU only with CUDA, and its CPU brute force took 18 of the 20 minutes of a
-        // sequential run on 301 images (train).
+        // Matched and verified on the GPU (`GPUMatcher`, `GeometricVerifier`): COLMAP does it only with
+        // CUDA. Its CPU brute force took 18 of the 20 minutes of a sequential run on 301 images (train),
+        // and its verifier 4 minutes on 1000 video frames.
         progress("Matching features", fraction: 0)
         do {  // The connection closes before COLMAP opens the database again.
             let store = try ColmapDatabase(at: URL(filePath: database))
@@ -255,9 +256,11 @@ public struct SfMStep: PipelineStep {
                 try GPUMatcher().matchExhaustive(descriptors, progress: report)
             }
             try store.writeMatches(pairs.map { ($0.a, $0.b, $0.matches) })
+            progress("Verifying matches", fraction: 0)
+            try store.writeGeometries(GeometricVerifier().verify(pairs, views: store.views()) {
+                progress("Verifying matches", fraction: $0)
+            })
         }
-        progress("Verifying matches")
-        try await colmapRun("geometric_verifier", ["--database_path", database])
         progress("Mapping", fraction: 0)
         try await colmapRun("mapper", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
@@ -294,11 +297,6 @@ public struct SfMStep: PipelineStep {
             return done / total
         }
         if let value = fraction(after: "Processed file ") { return ("Extracting features", value) }
-        // Geometric verification prints "Processing batch [i/n]" as each batch starts.
-        if let match = line.firstMatch(of: /Processing batch \[(\d+)\/(\d+)\]/),
-           let batch = Double(match.1), let batches = Double(match.2), batches > 0 {
-            return ("Verifying matches", (batch - 1) / batches)
-        }
         // "Registering image #99 (num_reg_frames=87)"; it restarts low if a model is discarded.
         if images > 0, let match = line.firstMatch(of: /Registering image #\d+ \(num_reg_frames=(\d+)\)/),
            let registered = Double(match.1) {
