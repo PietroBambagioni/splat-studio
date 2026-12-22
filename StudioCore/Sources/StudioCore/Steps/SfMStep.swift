@@ -96,6 +96,17 @@ public struct SfMStep: PipelineStep {
         }
     }
 
+    /// The incremental mapper's options beyond COLMAP's defaults. Relaxed registration (10 inliers,
+    /// ratio 0.1, 5 trials) keeps video in one model. Global bundle adjustment leaves out redundant
+    /// points (COLMAP's experimental landmark pruning) and runs after the model grows by 30%
+    /// instead of 10%: 2.6× faster mapping on 1000 frames, same cameras (see `DECISIONS.md`).
+    static let mapperOptions = [
+        "--Mapper.abs_pose_min_num_inliers", "10", "--Mapper.abs_pose_min_inlier_ratio", "0.1",
+        "--Mapper.max_reg_trials", "5",
+        "--Mapper.ba_global_ignore_redundant_points3D", "1",
+        "--Mapper.ba_global_frames_ratio", "1.3", "--Mapper.ba_global_points_ratio", "1.3",
+    ]
+
     /// Features per image in the preemptive pass, and matches among them for a loop pair. Chosen
     /// on the 1000 frames of IMG_2065 and checked on IMG_2006 (see `DECISIONS.md`).
     static let loopFeatures = 512
@@ -167,7 +178,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 6
+    public let version = 7
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -251,9 +262,7 @@ public struct SfMStep: PipelineStep {
         try await colmapRun("mapper", [
             "--database_path", database, "--image_path", images.path(percentEncoded: false),
             "--output_path", sparse.path(percentEncoded: false),
-            "--Mapper.abs_pose_min_num_inliers", "10", "--Mapper.abs_pose_min_inlier_ratio", "0.1",
-            "--Mapper.max_reg_trials", "5",
-        ])
+        ] + Self.mapperOptions)
 
         var models: [SfMReport.Model] = []
         // One numbered folder per model.

@@ -64,6 +64,25 @@ struct SfMStepTests {
         #expect(try folder(photo("f.jpg", width: 64, height: 32, model: nil)) == "Photos 64x32")
     }
 
+    @Test func mapperRegistersLeniently() {
+        // Relaxed registration keeps video in one model (see `DECISIONS.md`, 2026-12-10).
+        let options = SfMStep.mapperOptions
+        #expect(options.contains(["--Mapper.abs_pose_min_num_inliers", "10"]))
+        #expect(options.contains(["--Mapper.abs_pose_min_inlier_ratio", "0.1"]))
+        #expect(options.contains(["--Mapper.max_reg_trials", "5"]))
+    }
+
+    @Test func globalBundleAdjustmentSkipsRedundantPointsAndRunsLessOften() {
+        // 2.6x faster mapping on the 1000 frames of IMG_2065, same cameras (see `DECISIONS.md`, 2026-12-22).
+        let options = SfMStep.mapperOptions
+        #expect(options.contains(["--Mapper.ba_global_ignore_redundant_points3D", "1"]))
+        #expect(options.contains(["--Mapper.ba_global_frames_ratio", "1.3"]))
+        #expect(options.contains(["--Mapper.ba_global_points_ratio", "1.3"]))
+        // Flags and values alternate.
+        #expect(options.count % 2 == 0)
+        #expect(stride(from: 0, to: options.count, by: 2).allSatisfy { options[$0].hasPrefix("--Mapper.") })
+    }
+
     @Test func automaticMatchingAddsLoopPairsForVideoAndIsExhaustiveForPhotos() {
         let video = FrameIndex.Frame(name: "v_00001.jpg", source: "v.mov", time: 0.5, group: 0)
         let photo = FrameIndex.Frame(name: "p.jpg", source: "p.jpg", time: nil, group: nil)
