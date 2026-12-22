@@ -16,6 +16,15 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: A pair is planar above 83% homography inliers, not COLMAP's 80%
+**Status:** decided
+**Context:** on IMG_2006 the mapper did more work on `GeometricVerifier`'s pairs than on `geometric_verifier`'s (open point of the merge, below). A planar pair keeps only the homography's inliers. When the mapper starts from such a pair, the first model is wrong: at 25-33 images the global bundle adjustment filters every camera, and the mapper starts again, 8-15 s later. COLMAP fits homographies on raw pixels; ours, on normalized points, have more inliers, so with the same 0.8 more pairs were planar (356 against 264-282), among them 269-282 and 269-283, two of the mapper's favorite starts (0.82 and 0.81).
+**Cause checked:** swapping only the rows of those two pairs between databases, out of about 5,900, moves the effect: the work of the global bundle adjustments (residuals × iterations) halves on ours and doubles on COLMAP's.
+**Decision:** `maxHomographyRatio` 0.83, `SfMStep` version 10. Planar pairs: 261 on IMG_2006 and 2,074 on IMG_2065 (COLMAP 2,139).
+**Measured on IMG_2006 with the Metal SIFT,** app's own COLMAP, one run at a time, 5 runs each: 0.80 18-39 s (mean 34, 4 runs with a collapsed start), 0.83 18-30 s (mean 24, 1 run), `geometric_verifier` 18-43 s (mean 29, 3 runs). The start left at 0.83 is an ordinary pair (273-286): the mapper's choice varies between runs on the same database. IMG_2065 starts well with all three, 984 of 986 cameras in place (COLMAP 983), and one run of each shows no clear difference in work. Truck 251 of 251.
+**Alternatives:** keeping the epipolar inliers of a planar pair when they are more, as COLMAP does with known focals: no collapsed start in 8 runs either, but it departs from COLMAP's shared-focal path; COLMAP's fit without normalization, a worse homography to keep a constant.
+**Sources:** COLMAP 4.2.1 `two_view_geometry.cc` (`EstimateSharedFocalTwoViewGeometry`), `homography_matrix.cc`.
+
 ## 2026-12-22: Bundle adjustment on Metal waits for longer videos
 **Status:** postponed by Pietro; it stays in the plan
 **Context:** part 2 of `METAL_PORT.md` ports Caspar, COLMAP's CUDA bundle adjuster, to Metal. After the changes in our COLMAP build, global bundle adjustment takes about 28 of the 239 s of SfM on the 1001 frames of IMG_2065. The agent recommended stopping it.
@@ -46,7 +55,7 @@ Before today's work IMG_2065 took 19-22 min.
 **Context:** two sessions changed `SfMStep` side by side, `feat/m2-metal-sift` (extraction) and `feat/m2-metal-verifier` (matching and verification), and both raised it from version 7 to 8.
 **Decision:** version 9: outputs of the two versions 8 differ, and neither may pass for the merged step's. Extraction, matching and verification run on the GPU; COLMAP imports the images, maps and undistorts. `progress(in:)` reads only the mapper's lines now.
 **Checked:** all tests; a project with four cameras (26 of 26 cameras as before the merge); cancelling during extraction and running again; IMG_2006: 245 of 250 images in the step's run and 247 in two repeats of its mapper, 245 of 247 and 247 of 247 cameras within 5°/5%.
-**Open:** on IMG_2006 the mapper takes 42-56 s with the new verifier's geometries and 29-30 s with `geometric_verifier`'s, quiet machine, same images: it runs 33-41 global bundle adjustments instead of 21-29. Verification itself saves about 4 s there, so 250 frames come out slower; on the 1000 frames of IMG_2065 it saves 4 minutes. With the changed Ceres of spike C1 the same mapper takes 24-30 s, with the app's own COLMAP 27 s. Not explained yet; more pairs are labelled planar or panoramic (360 against 265).
+**Open:** on IMG_2006 the mapper takes 42-56 s with the new verifier's geometries and 29-30 s with `geometric_verifier`'s, quiet machine, same images: it runs 33-41 global bundle adjustments instead of 21-29. Verification itself saves about 4 s there, so 250 frames come out slower; on the 1000 frames of IMG_2065 it saves 4 minutes. With the changed Ceres of spike C1 the same mapper takes 24-30 s, with the app's own COLMAP 27 s. More pairs are labelled planar or panoramic (360 against 265): explained and fixed, see "A pair is planar above 83% homography inliers".
 
 ## 2026-12-22: Spikes C0 and C1: the mapper's bundle adjustment was waiting on locks
 **Status:** measured; shipped in our own COLMAP build, see above

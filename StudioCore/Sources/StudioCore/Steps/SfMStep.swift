@@ -185,7 +185,7 @@ public struct SfMStep: PipelineStep {
     public static let sparseDirectory = "sparse"
 
     public let id = StepID.sfm
-    public let version = 9
+    public let version = 10
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {

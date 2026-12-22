@@ -139,8 +139,10 @@ Differences from COLMAP, all deliberate:
   of 58.
 - The essential matrix is stored only when both focals are known. COLMAP also stores the one of an estimated
   focal when it judges the focal reliable. The incremental mapper reads neither.
-- Homographies are refitted on normalized points, which finds more inliers, so a few more pairs count as planar
-  (556 of 19,201 changed from epipolar to planar, 142 the other way; COLMAP against itself: 250 and 274).
+- Homographies are refitted on normalized points, which finds more inliers than COLMAP's fit on raw pixels. A pair
+  is planar when its homography has more than a share of the epipolar inliers, and COLMAP's 0.8 then made 30% more
+  pairs planar than COLMAP on IMG_2006, and the mapper slower. The share is 0.83, which gives about COLMAP's
+  number: 261 against 264-282 on IMG_2006, 2,074 against 2,139 on IMG_2065.
 - Only SIMPLE_RADIAL cameras without distortion are accepted, the ones `SfMStep` creates. Another model is an
   error, to be handled when the Neo 2's camera model is decided.
 

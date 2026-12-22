@@ -6,7 +6,8 @@ import Testing
 
 /// Two synthetic views of the same points, with known cameras and wrong matches mixed in.
 struct SyntheticPair {
-    enum Scene { case general, plane, rotation, noise, watermark }
+    /// `mostlyPlane` has 81.5% of its points on a plane.
+    enum Scene { case general, plane, mostlyPlane, rotation, noise, watermark }
 
     var views: [Int64: ColmapDatabase.View]
     var matches: GPUMatcher.PairMatches
@@ -42,7 +43,8 @@ struct SyntheticPair {
                 continue
             }
             let ray = SIMD3((x - center) / focals.0, 1)
-            let depth = scene == .plane ? 4 / (1 + 0.3 * ray.x - 0.2 * ray.y) : uniform(2...8)
+            let onPlane = scene == .plane || (scene == .mostlyPlane && Double(first.count) < 0.815 * Double(good))
+            let depth = onPlane ? 4 / (1 + 0.3 * ray.x - 0.2 * ray.y) : uniform(2...8)
             let point = rotation * (ray * depth) + translation
             let y = SIMD2(point.x, point.y) / point.z * focals.1 + center
             guard point.z > 0.1, y.x > 0, y.y > 0, y.x < width, y.y < height else { continue }
@@ -113,6 +115,16 @@ struct GeometricVerifierTests {
             #expect(pair.agreement(geometry).recall > 0.95)
             #expect(geometry.homography != nil)
         }
+    }
+
+    /// The mapper gets only the plane's matches of a planar pair, and a start from one collapses.
+    @Test func keepsTheMatchesOffThePlaneOfAMostlyPlanarScene() throws {
+        let pair = SyntheticPair(.mostlyPlane, good: 200, bad: 10, seed: 3)
+
+        let geometry = try pair.verify()
+
+        #expect(geometry.configuration == .uncalibrated)
+        #expect(pair.agreement(geometry).recall > 0.98)
     }
 
     @Test func calibratedCamerasGiveTheEssentialMatrix() throws {

@@ -40,7 +40,9 @@ struct GeometricVerifier {
     static let maxError = 4.0
     static let minInliers = 15
     /// A homography with more than this share of the epipolar inliers means a plane or a pure rotation.
-    static let maxHomographyRatio = 0.8
+    /// COLMAP has 0.8, but its homographies, fitted without normalizing the points, have fewer inliers:
+    /// this calls as many pairs planar as COLMAP does.
+    static let maxHomographyRatio = 0.83
     /// The known focals are trusted if the pose keeps more than this share of the free matrix's inliers.
     static let minCalibratedRatio = 0.95
 
