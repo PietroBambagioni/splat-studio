@@ -16,6 +16,25 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Long videos: sequential pairs split IMG_2065, preemptive loop pairs join it in a tenth of the time
+**Status:** decided (experiment; nothing changed in the app)
+**Context:** Pietro asked whether the pipeline can be faster. The exhaustive SfM of the 1000 frames of IMG_2065 took 3 h 13 min: feature extraction 2.3 min, GPU matching 55 min, verification 2 h, mapping 13.1 min (2026-12-14). The video is gone, so every variant starts from that run's database: the GPU matcher matches each pair on its own and drops pairs under 15 matches, so the raw matches of a subset of pairs are those a run on that subset would write. `spike/scripts/sequential_pairs_db.py` copies the database keeping a set of pairs and drops every verified geometry; `geometric_verifier` and `mapper` then run with `SfMStep`'s options.
+**Sequential pairs only** (overlap 10, the app's automatic choice for video): 8,987 pairs, 7,553 with 15+ raw matches; verification 1.0 min, mapping 15.0 min. Three models: 455 images (0-70 s and 176-230 s, joined through the sequential pairs 256 and 512 frames apart), 395 (70-175 s) and 150 (230-270 s). Each agrees with the exhaustive model where both have cameras (median 0.19-0.32°, 96-100% of its cameras within 5°/5%). The breaks are on turns: through sequential verified pairs 995 of the 1001 images are connected, but too few inliers cross the turns for registration. The exhaustive model is held together by 13,807 verified pairs more than 50 frames apart, of which the sequential pairs hold 91.
+**Preemptive matching** (Wu, 3DV 2013; `spike/scripts/preemptive_recall.py`): every pair matched on the h largest-scale features of its images with `GPUMatcher`'s rule, and the pairs with at least t matches taken as loop candidates, joined with the sequential pairs. Share of the exhaustive verified pairs kept:
+
+| h, t | Candidates | Verified kept | Far kept | Far with 100+ inliers kept |
+|---|---|---|---|---|
+| 128, 4 | 25,672 | 46.7% | 19.9% | 26.1% |
+| 256, 4 | 67,732 | 64.0% | 41.6% | 49.3% |
+| 512, 4 | 190,083 | 88.4% | 80.2% | 91.7% |
+| 512, 6 | 71,700 | 78.0% | 64.1% | 84.3% |
+| 512, 8 | 30,639 | 69.0% | 50.7% | 75.7% |
+
+On this capture large-scale features predict verification worse than the raw counts of full matching do (a threshold of 25 raw matches keeps 99.8% of the far pairs, see "Raw match counts tell which exhaustive pairs will verify").
+**Sequential plus preemptive, h 512, t 8:** 35,703 pairs, 32,188 with 15+ raw matches; verification 4.1 min, mapping 9.9 min. One model of 985 of 1001 images (exhaustive: 986), 281,183 points, 0.66 px. Against the exhaustive model 984 of 986 cameras are within 5°/5%, median 0.05° and 0.07% of the radius, closer than two COLMAP mappers agreed on IMG_2006 (0.09°): half the loop pairs were enough. End to end, estimated: extraction 2.3 min, the preemptive pass under a minute (0.8% of the products of full matching; 52 s in the PyTorch script), full matching of the 35,703 pairs about 4 min at the exhaustive run's rate, verification 4.1, mapping 9.9. About 21 min instead of 3 h 13 min. No training: the poses agree more closely than two mappers on the same matches do.
+**Not decided:** h and t come from this one capture and one draw of verification. Before they become the matcher for video: IMG_2006 (`spike/data/iphone_2006/colmap/database.db` matched 227 of its frames exhaustively; exhaustive pairs folded the global mapper's model of that capture) and a scene with a reference model such as train. For photos, the raw threshold of 25 and one product instead of two in `GPUMatcher` stay the cheaper changes.
+**Sources:** [Wu, Towards linear-time incremental structure from motion](https://grail.cs.washington.edu/wp-content/uploads/2015/08/wu2013tli.pdf); `video/exp_2065_seq` and `video/exp_2065_pre512t8` (COLMAP logs, `run.log`, `preemptive_recall.txt`); `spike/scripts/pose_check.py`.
+
 ## 2026-12-22: A training run that ends without its last export fails
 **Status:** decided
 **Context:** brush-cli at `d43bd1e` detaches the trainer's join handle, so a panic during training ends the run as a normal end would: it prints "Done training!" and exits 0. The app recorded such a run as done, with whatever snapshots it had exported. Fixed upstream on 2026-12-16 (#582, exit code 101), after our pin.
