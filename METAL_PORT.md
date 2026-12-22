@@ -118,7 +118,8 @@ Each step ends with a check. A failed check stops the part and goes into `DECISI
 5. **S5, end to end.** `RealSfMCheck` on truck, IMG_2006 and IMG_2065. *Check, proposed as the Verify
    criterion in `PLAN.md`:* at least 99% of COLMAP's keypoints have a Metal keypoint within 0.5 px; the
    registered images within 1% of the run with COLMAP's SIFT; at least 99% of its cameras within 5°/5%;
-   mean reprojection error within 0.02 px; extraction of the 1000 frames at least 4× faster.
+   mean reprojection error within 0.02 px; extraction of the 1000 frames at least 4× faster. **Passed on
+   2026-12-22** (`DECISIONS.md`).
 
 ## Part 2: bundle adjustment
 

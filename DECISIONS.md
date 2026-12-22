@@ -16,6 +16,19 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: S5 passes: SIFT on Metal is done
+**Status:** checked (step S5 of `METAL_PORT.md`)
+**Context:** the end-to-end check of `SfMStep` version 8 on the three scenes, with the machine in use for most of the time.
+**Measured:** the whole step, with COLMAP's CPU features and version 7's mapper options as the baseline:
+
+| Scene | Registered | Error | Cameras within 5°/5% | COLMAP's keypoints missing at 0.5 px |
+|---|---|---|---|---|
+| truck, 251 photos | 251 (251) | 0.564 px (0.574) | 251 of 251, against the 3DGS authors' model | 0 of 1.2 M (S3) |
+| IMG_2006, 250 frames | 247 (247) | 0.829 px (0.830) | 245 of 247, against the model from COLMAP's features | 0 of 0.5 M |
+| IMG_2065, 1001 frames | 984 (984) | 0.665 px (0.666) | 984 of 986, against the exhaustive model | 4 of 5.6 M |
+
+Extraction of the 1001 frames inside the step, image copies, importer and database included: 16.4 s, against 141.5 s for `feature_extractor`, 8.6×.
+
 ## 2026-12-22: `SfMStep` extracts with the Metal SIFT
 **Status:** decided (step S4 of `METAL_PORT.md`)
 **Context:** the step ran `feature_extractor` on the CPU. S3 made the same features on the GPU; the database around them has to stay COLMAP's.
