@@ -92,6 +92,20 @@ struct TrainingRunTests {
         #expect(try TrainingRun.exports(in: sandbox.folder).map(\.step) == [5_000, 10_000, 12_000])
     }
 
+    @Test func concurrentPrunesLeaveTheSameExports() async throws {
+        // When training ends, the pruning loop's last pass can overlap the final one.
+        let sandbox = try Sandbox()
+        for step in stride(from: 1_000, through: 400_000, by: 1_000) {
+            try write("", to: sandbox.folder.appending(path: "export_\(String(format: "%06d", step)).ply"))
+        }
+        let folder = sandbox.folder
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 { group.addTask { try TrainingRun.pruneExports(in: folder) } }
+            try await group.waitForAll()
+        }
+        #expect(try TrainingRun.exports(in: folder).map(\.step) == Array(stride(from: 5_000, through: 400_000, by: 5_000)))
+    }
+
     @Test func trainingPrunesItsExports() async throws {
         let sandbox = try Sandbox()
         let store = try await projectWithDataset(sandbox)

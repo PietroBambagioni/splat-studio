@@ -52,10 +52,14 @@ public struct TrainingRun: Codable, Equatable, Sendable {
 
     /// Deletes the exports a newer one superseded, except every `keptExportInterval` steps. Brush
     /// exports often for the live preview; the run folder keeps what it kept before (see
-    /// `DECISIONS.md`).
+    /// `DECISIONS.md`). An export another pass deleted first is skipped.
     static func pruneExports(in folder: URL) throws {
         for export in try exports(in: folder).dropLast() where export.step % keptExportInterval != 0 {
-            try FileManager.default.removeItem(at: export.url)
+            do {
+                try FileManager.default.removeItem(at: export.url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                continue
+            }
         }
     }
 }
@@ -103,8 +107,9 @@ extension ProjectStore {
         // Superseded exports go while Brush trains, and once more at the end whatever the outcome.
         // A failed deletion leaves a file behind, nothing worse.
         let pruning = Task.detached(priority: .utility) {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+            // Cancellation ends the sleep with an error, and the loop with it: the final pass
+            // below is the last one.
+            while (try? await Task.sleep(for: .seconds(10))) != nil {
                 try? TrainingRun.pruneExports(in: folder)
             }
         }
