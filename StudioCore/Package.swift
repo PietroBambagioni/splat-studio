@@ -14,7 +14,10 @@ let package = Package(
         .package(url: "https://github.com/scier/MetalSplatter.git", revision: "464eb37c55d90d7362a79120fdf8b50d4ae03296"),
     ],
     targets: [
-        .target(name: "StudioCore"),
+        .target(name: "StudioCore", dependencies: ["CTurboJPEG"]),
+        // libjpeg-turbo 3.2.1, the static library of Homebrew's bottle, kept here so that it never
+        // changes. It decodes JPEG to the same pixels as COLMAP; ImageIO does not (see DECISIONS.md).
+        .binaryTarget(name: "CTurboJPEG", path: "Vendor/CTurboJPEG.xcframework"),
         .target(
             name: "StudioPreview",
             dependencies: [

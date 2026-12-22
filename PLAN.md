@@ -22,6 +22,7 @@ Verified on 2026-12-09:
 | Xcode | 27.2 (`/Applications/Xcode.app`) | Metal Toolchain 27B47 installed separately |
 | Swift | 6.4.2 | |
 | COLMAP | 4.2.1_5 (Homebrew, pinned with `brew pin colmap`) | Frozen at this version. CPU only (GPU code is CUDA-only, no Metal backend). The faiss-based CPU matcher aborts with faiss 1.16.1; use `--SiftMatching.cpu_brute_force_matcher 1` |
+| libjpeg-turbo | 3.2.1 (IJG, BSD, zlib) | Static library frozen in `StudioCore/Vendor/`; decodes JPEG for the Metal SIFT to COLMAP's pixels |
 | Rust | 1.99.1 (Homebrew) | builds Brush `main` (`cargo build --release --locked -p brush-cli`, 3 min) |
 | Node | 26.5.0 (Homebrew) | builds SuperSplat (requires ≥ 20.19) |
 | SuperSplat | v3.10.2 (MIT) | built from the release tag with `npm ci --ignore-scripts && npm run build` |
@@ -56,6 +57,7 @@ External dependencies:
 - **COLMAP**, run as a subprocess, for SfM and undistortion.
 - **Trainer**: Brush `main` pinned at commit d43bd1e (decided in M0), built from source.
 - **SuperSplat** v3.10.2 (MIT), built from the tag and bundled in the app.
+- **libjpeg-turbo** 3.2.1, a static library in `StudioCore/Vendor/`, for the Metal SIFT.
 - **MetalSplatter** (MIT) for the preview, pinned to a commit. The latest tag (1.0.1, Feb 2026) rejects PLY files with SH degree below 3; the fix was merged in Sep 2026.
 
 ### Project layout on disk

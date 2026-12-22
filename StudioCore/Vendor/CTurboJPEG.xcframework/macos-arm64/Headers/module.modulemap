@@ -1,0 +1,4 @@
+module CTurboJPEG {
+    header "turbojpeg.h"
+    export *
+}

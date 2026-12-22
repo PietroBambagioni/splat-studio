@@ -104,15 +104,17 @@ Each step ends with a check. A failed check stops the part and goes into `DECISI
    importer.
 3. **S3, StudioCore: the Metal SIFT.** Kernels for the 2× upsampling, the separable Gaussian blur of
    each level, DoG, extrema with VLFeat's sub-pixel refinement and edge test, orientation histograms,
-   descriptors, and the compaction of the surviving keypoints. JPEG decoding and grey conversion on CPU
-   threads (ImageIO, vImage), overlapped with the GPU work on the previous frame. Tests first: synthetic
-   images (a blob at a known position and scale, rotated copies for orientations, a rotated patch for
-   descriptors), the level-wise cap, and one real frame against COLMAP output kept as a fixture.
-   *Check:* that frame within the S5 thresholds.
+   descriptors, and the compaction of the surviving keypoints. JPEG decoding on CPU threads
+   (libjpeg-turbo, as in COLMAP), overlapped with the GPU work on other frames. Tests first: synthetic
+   images (a blob at a known position and scale, a rotated copy for orientations and descriptors), the
+   level-wise cap, and a texture against COLMAP output kept as a fixture. *Check:* the texture and real
+   frames within the S5 thresholds. **Passed on 2026-12-22:** the same features on the texture, 4 of
+   COLMAP's 5.6M keypoints missing on the 1000 frames, 13.8 s against 141.5 s (`DECISIONS.md`).
 4. **S4, StudioCore: `SfMStep`.** Extraction through the Metal SIFT and the importer (or our own rows,
-   after S2), the step version bumped, progress and cancellation as for matching. A `RealSIFTCheck`,
-   gated by environment variables like the other real checks, compares with `feature_extractor` on real
-   frames.
+   after S2), the step version bumped, progress and cancellation as for matching. `RealSIFTCheck`,
+   made in S3 and gated by environment variables like the other real checks, compares with
+   `feature_extractor` on real frames. COLMAP reduces images over 3200 px before extracting and
+   `SIFTExtractor` does not: S4 has to settle it (frames are 1920 px at most by default).
 5. **S5, end to end.** `RealSfMCheck` on truck, IMG_2006 and IMG_2065. *Check, proposed as the Verify
    criterion in `PLAN.md`:* at least 99% of COLMAP's keypoints have a Metal keypoint within 0.5 px; the
    registered images within 1% of the run with COLMAP's SIFT; at least 99% of its cameras within 5°/5%;

@@ -1,6 +1,5 @@
-import CoreGraphics
+import CTurboJPEG
 import Foundation
-import ImageIO
 import Metal
 import Synchronization
 
@@ -26,8 +25,8 @@ public enum SIFTExtractorError: Error, Equatable, LocalizedError {
 ///
 /// The GPU builds the Gaussian pyramid, finds extrema, assigns orientations and describes; the
 /// sub-pixel refinement stays on the CPU, in double precision as in VLFeat. The three stages wait
-/// for each other, so a batch keeps `framesInFlight` images going: with one the GPU sits idle
-/// between them (2× faster than COLMAP on 14 cores, against 5×; see `DECISIONS.md`).
+/// for each other, so a batch keeps `framesInFlight` images going: one at a time takes twice as long,
+/// and more than four gain a few percent for more memory (see `DECISIONS.md`).
 final class SIFTExtractor: Sendable {
     /// 8-bit RGBX pixels in tight rows. Grey is computed on the GPU, with COLMAP's weights.
     struct Image: Sendable {
@@ -422,24 +421,25 @@ extension SIFTExtractor.Image {
         self.init(width: width, height: height, pixels: grey.flatMap { [$0, $0, $0, 255] })
     }
 
-    /// Decodes an image file. Pixel values are taken as stored, without color conversion, as COLMAP does.
+    /// Decodes a JPEG with libjpeg-turbo, as COLMAP does: ImageIO's pixels differ enough to move 6% of
+    /// the keypoints. Values are taken as stored, without color conversion.
     init(contentsOf url: URL) throws {
         let unreadable = ImagingError.unreadableImage(path: url.path(percentEncoded: false))
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        guard let data = try? Data(contentsOf: url),
+              let decoder = tj3InitVersion(Int32(TJINIT_DECOMPRESS.rawValue), TURBOJPEG_VERSION_NUMBER)
         else { throw unreadable }
-        // Drawing into the image's own color space copies the values; grey images become RGB.
-        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        let drawn = pixels.withUnsafeMutableBytes { bytes in
-            guard let context = CGContext(
-                data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-                bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-            else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            return true
+        defer { tj3Destroy(decoder) }
+        self = try data.withUnsafeBytes { bytes in
+            let jpeg = bytes.bindMemory(to: UInt8.self)
+            guard tj3DecompressHeader(decoder, jpeg.baseAddress, jpeg.count) == 0 else { throw unreadable }
+            let width = Int(tj3Get(decoder, Int32(TJPARAM_JPEGWIDTH.rawValue)))
+            let height = Int(tj3Get(decoder, Int32(TJPARAM_JPEGHEIGHT.rawValue)))
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            // Fails on warnings too, such as a truncated file.
+            guard tj3Decompress8(decoder, jpeg.baseAddress, jpeg.count, &pixels, 0, Int32(TJPF_RGBX.rawValue)) == 0 else {
+                throw unreadable
+            }
+            return .init(width: width, height: height, pixels: pixels)
         }
-        guard drawn else { throw unreadable }
-        self.init(width: image.width, height: image.height, pixels: pixels)
     }
 }

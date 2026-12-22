@@ -77,8 +77,8 @@ struct SIFTExtractorTests {
 
     @Test func reproducesCOLMAPOnATexture() async throws {
         // Made by spike/scripts/make_sift_fixture.py. Same features in the same order.
-        let expected = try #require(try colmapFeatures(at: fixture.appending(path: "colmap.db"))["texture.png"])
-        let features = try await SIFTExtractor().extract(.init(contentsOf: fixture.appending(path: "texture.png")))
+        let expected = try #require(try colmapFeatures(at: fixture.appending(path: "colmap.db"))["texture.jpg"])
+        let features = try await SIFTExtractor().extract(.init(contentsOf: fixture.appending(path: "texture.jpg")))
 
         try #require(features.keypoints.count == expected.keypoints.count)
         var farthest = 0.0, distances: [Double] = []
@@ -111,16 +111,19 @@ struct SIFTExtractorTests {
 
     @Test func aRotatedImageGivesTheRotatedFeatures() async throws {
         // The octaves of the turned image fall on other pixels: COLMAP itself finds 97.8% again.
-        let image = try SIFTExtractor.Image(contentsOf: fixture.appending(path: "texture.png"))
+        let image = try SIFTExtractor.Image(contentsOf: fixture.appending(path: "texture.jpg"))
         let (width, height) = (image.width, image.height)
         // Turned by 90 degrees: pixel (x, y) goes to (height - 1 - y, x).
-        var turned = [UInt8](repeating: 0, count: width * height)
+        var turned = [UInt8](repeating: 0, count: width * height * 4)
         for y in 0..<height {
-            for x in 0..<width { turned[x * height + (height - 1 - y)] = image.pixels[(y * width + x) * 4] }
+            for x in 0..<width {
+                let to = (x * height + (height - 1 - y)) * 4, from = (y * width + x) * 4
+                turned[to..<to + 4] = image.pixels[from..<from + 4]
+            }
         }
         let extractor = try SIFTExtractor()
         let a = try await extractor.extract(image)
-        let b = try await extractor.extract(.init(width: height, height: width, grey: turned))
+        let b = try await extractor.extract(.init(width: height, height: width, pixels: turned))
 
         let found = a.keypoints.indices.count { i in
             let k = a.keypoints[i]
@@ -132,6 +135,22 @@ struct SIFTExtractorTests {
             }
         }
         #expect(Double(found) > 0.95 * Double(a.keypoints.count), "\(found) of \(a.keypoints.count)")
+    }
+
+    @Test func unreadableFilesAreReported() throws {
+        let sandbox = try Sandbox()
+        let jpeg = try Data(contentsOf: fixture.appending(path: "texture.jpg"))
+        for (name, data) in [("truncated.jpg", jpeg.prefix(jpeg.count / 2)), ("text.jpg", Data("not a JPEG".utf8)), ("empty.jpg", Data())] {
+            let url = sandbox.folder.appending(path: name)
+            try data.write(to: url)
+            #expect(throws: ImagingError.unreadableImage(path: url.path(percentEncoded: false)), "\(name)") {
+                try SIFTExtractor.Image(contentsOf: url)
+            }
+        }
+        let missing = sandbox.folder.appending(path: "missing.jpg")
+        #expect(throws: ImagingError.unreadableImage(path: missing.path(percentEncoded: false))) {
+            try SIFTExtractor.Image(contentsOf: missing)
+        }
     }
 
     @Test func descriptorsAreRootSIFTOfNorm512() async throws {
