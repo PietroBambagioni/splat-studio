@@ -1,8 +1,8 @@
 # SIFT extraction and bundle adjustment on Metal
 
-**Status:** plan proposed on 2026-12-22 at Pietro's request; nothing here is in the product yet. The
-decisions it needs from him are in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2) live in `spike/`
-and need no approval.
+**Status:** approved by Pietro on 2026-12-22 as a follow-up of M2, with route A for SIFT; nothing here is
+in the product yet. The decision left, after C2, is in `PENDING_DECISIONS.md`. The spikes (S1, S2, C0-C2)
+live in `spike/` and need no approval.
 
 COLMAP's GPU code is CUDA only, so on this Mac it extracts SIFT, verifies pairs and solves bundle
 adjustment on the CPU. Matching already runs on our own Metal code (`GPUMatcher`). This plan moves two
@@ -25,8 +25,8 @@ bundle adjustment):
 That is 19-22 min; training the same frames takes 23-57 min. Part 1 should save about 2 min: Metal
 ports of the same SIFT report 3-6× on the whole extraction (below). Part 2 should save 2-3 min if Metal
 bundle adjustment is about 5× faster than Ceres on the global bundle adjustments; local bundle
-adjustment has not been timed on its own. Matching and verification stay as they are; for matching, the
-fused kernel noted in `DECISIONS.md` (2026-12-10, GPU matcher) is the known next step.
+adjustment has not been timed on its own. Matching and verification are worked on from another account;
+both efforts change `SfMStep`, so S4 has to be merged with that work.
 
 ## Part 1: SIFT extraction
 
@@ -69,7 +69,7 @@ COLMAP 4.2.1's defaults (`feature/sift.h`, `feature/sift.cc`, `feature/extractor
   Homebrew's COLMAP does the rest as now.
 - **B. A COLMAP build with kryuchenko's extractor**, shipped with the app instead of Homebrew's.
 
-Recommended: A. It repeats what worked for matching (our code under our tests, Homebrew's COLMAP
+Decided: A. It repeats what worked for matching (our code under our tests, Homebrew's COLMAP
 untouched), it does not wait for part 2, and the descriptors can go to the matcher without the database
 round trip. B is less code, but it makes maintaining a COLMAP build the price of about 2 minutes. If
 part 2 ships a COLMAP build anyway, A keeps working with it.
@@ -223,16 +223,16 @@ run as spikes. C3-C5 follow only if C2 passes and Pietro approves shipping our C
 | C3-C5 | 1-2 weeks |
 
 Builds and timings need quiet windows booked in `MACHINE_SHARING.md` (the Root session trains on the GPU
-at night). The Homebrew packages needed only to build COLMAP (CMake, CGAL, libomp and similar) go to
-Pietro as a list before anything is installed.
+at night). Building COLMAP needs no new Homebrew package: only CGAL was missing, and it serves the
+meshing we do not use (`CGAL_ENABLED=OFF`).
 
 ## Decisions for Pietro
 
-In `PENDING_DECISIONS.md`:
-
-1. This work in `PLAN.md` as a follow-up of M2, with the S5, C2 and C4 checks as its Verify criteria.
-2. Part 1, route A or B.
-3. After C2: the app ships our own COLMAP build with a Metal Caspar backend instead of Homebrew's.
+1. This work in `PLAN.md` as a follow-up of M2, with the S5, C2 and C4 checks as its Verify criteria:
+   approved on 2026-12-22.
+2. Part 1, route A or B: A, on 2026-12-22.
+3. After C2, in `PENDING_DECISIONS.md`: the app ships our own COLMAP build with a Metal Caspar backend
+   instead of Homebrew's.
 
 ## Sources
 

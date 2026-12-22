@@ -16,6 +16,13 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: SIFT and bundle adjustment on Metal enter M2; SIFT is our own code
+**Status:** approved by Pietro
+**Context:** COLMAP's GPU code is CUDA only. On 1000 frames SIFT extraction takes 2.3-2.9 min and global bundle adjustment 3.3 min, both on the CPU. The plan is in `METAL_PORT.md`. It reverses M0's choice not to port COLMAP's CUDA code, made when extraction took ~30 s on 250 frames.
+**Decision:** the work is a follow-up of M2, with the S5, C2 and C4 checks of `METAL_PORT.md` as Verify criteria in `PLAN.md`. SIFT ships as our own Metal code in StudioCore (route A): a port of COLMAP's CPU path (VLFeat, BSD-2-Clause) after kryuchenko/colmap-metal (COLMAP's BSD license), writing into the COLMAP database; Homebrew's COLMAP stays. Matching and geometric verification are worked on from another account and stay out of this plan.
+**Alternatives:** route B, a COLMAP build with that fork's extractor shipped with the app: less code, but a COLMAP build to maintain for about 2 minutes per 1000 frames.
+**Sources:** `METAL_PORT.md`.
+
 ## 2026-12-22: Global bundle adjustment leaves out redundant points and runs after 30% growth
 **Status:** decided (Pietro asked to measure the mapper's options)
 **Context:** with loop pairs, mapping is the longest stage of a long video's SfM (10-14 min on the 1000 frames of IMG_2065), and global bundle adjustment takes 69-84% of it (time from each "Global bundle adjustment" log line to the next). COLMAP's FAQ gives two levers: landmark pruning (`--Mapper.ba_global_ignore_redundant_points3D 1`, experimental, off by default) and fewer global bundle adjustments (`ba_global_frames_ratio` and `ba_global_points_ratio`, 1.1 by default: one after every 10% of growth).
