@@ -1,7 +1,7 @@
 # Matching and geometric verification on Metal
 
-**Status:** plan proposed on 2026-12-22 at Pietro's request; nothing here is in the product yet. The
-decisions it needs from him are in `PENDING_DECISIONS.md`. SIFT extraction and bundle adjustment are in
+**Status:** done on 2026-12-22, on the branch `feat/m2-metal-verifier`. Pietro chose route C for verification, a
+full replacement of `geometric_verifier`, then the matching kernel. SIFT extraction and bundle adjustment are in
 `METAL_PORT.md`, worked on from another account.
 
 ## Why they were not in the plan
@@ -34,8 +34,7 @@ So 88% of the stage goes into pairs that contribute nothing to the model.
 
 ## Part 1: matching
 
-A prototype (`spike/scripts/fused-matcher/`) replaces the two products and the
-top-2 kernels with one kernel:
+`GPUMatcher` now runs one kernel instead of two matrix products and a top-2 pass:
 
 - a threadgroup takes 32 descriptors of A against all of B, multiplying 8×8 blocks with `simdgroup_matrix`
   and keeping best and second best as it goes, with no similarity matrix in memory;
@@ -44,20 +43,17 @@ top-2 kernels with one kernel:
   the mutual check needs no other;
 - the next batch's first pass runs while the CPU prepares this batch's second pass.
 
-On all 35,703 pairs of IMG_2065 the matches are byte for byte those in the database of the exhaustive run
-(32,188 pairs, 7,155,776 matches), and the loop pass finds the same 30,639 pairs. Release builds, with other
-jobs on the machine:
+On all 35,703 pairs of IMG_2065 the matches are byte for byte those of the exhaustive run's database (32,188
+pairs, 7,155,776 matches), and the loop pass finds the same 30,639 pairs. On IMG_2006 it reproduces all 484,520
+matches of COLMAP's CPU brute force, with none extra (`RealGPUMatcherCheck`, overlap 5).
 
-| | `GPUMatcher` | Prototype |
+| | Before | Now |
 |---|---|---|
-| IMG_2065, loop pass | 45 s (`DECISIONS.md`) | 14.5 s |
-| IMG_2065, matching | about 225 s (6.3 ms per pair on a sample of 2,779, quiet machine) | 110 s (2.6-3.1 ms per pair on that sample) |
-| IMG_2006 (250 frames), loop pass | 5.2 s | 1.0 s |
-| IMG_2006, matching | 13.2 s | 4.5 s |
+| IMG_2065, loop pass | 45 s (`DECISIONS.md`) | 12.9 s |
+| IMG_2065, matching | about 225 s (6.3 ms per pair on a sample of 2,779) | 93 s |
 
-About 4.5 min become 2.1 on 1000 frames. The kernel reaches 3 TFLOPS of the roughly 8 this GPU has in
-theory, so there may be more to gain. The 1 GiB of similarity matrices goes away; the descriptors as float32
-stay (2.9 GB for the 1000 frames), as today.
+The 1 GiB of similarity matrices is gone; the descriptors as float32 stay (2.9 GB for 1000 frames). The kernel
+reaches 3 TFLOPS of the roughly 8 this GPU has in theory, so there may be more to gain.
 
 What did not help: descriptors kept as uint8 and converted in threadgroup memory (2.4 against 2.9 TFLOPS),
 and fast math (no gain). Loops over the arrays of matrices must be unrolled (`clang loop unroll(full)`):
@@ -72,13 +68,13 @@ otherwise the kernel is 6-8× slower.
   geometry, so also to a fundamental matrix. The filter fits fundamental matrices to random 7-point samples
   on the GPU and drops the pair when none reaches 14 inliers. COLMAP then verifies the pairs that are left,
   with its own estimator and defaults.
-- **C. A full port that replaces `geometric_verifier`.** The 6-point solver factors a 31×31 matrix and finds
+- **C. A full replacement of `geometric_verifier`.** Chosen. Ported as it is, the 6-point solver factors a 31×31 matrix and finds
   the roots of a degree-15 polynomial, in double precision, which Apple GPUs do not have; the refinement uses
   Ceres's TinySolver. Photos with EXIF focal lengths and projects with several cameras take two other paths
-  (5-point plus 7-point, 7-point alone), each to be ported.
+  (5-point plus 7-point, 7-point alone).
 - **D. A threshold on raw matches** (25 instead of 15, `DECISIONS.md`, 2026-12-22).
 
-Verification of the 32,188 pairs. A, B and A with B were timed on a quiet machine; today's time is the one in
+What A, B and D would have given on the 32,188 pairs, measured before the choice. A, B and A with B were timed on a quiet machine; today's time is the one in
 `DECISIONS.md` for the same pairs (2026-12-22, "Long videos"), because another job disturbed the repeat; D is
 estimated from the samples:
 
@@ -90,7 +86,7 @@ estimated from the samples:
 | B, filter | 38 s, plus 6.5 s of GPU in PyTorch | 464 s | 0.12% (23 of 19,294, 19 inliers at most) |
 | A and B | 21 s, plus the same GPU time | 261 s | both of the above |
 
-The filter as measured (`spike/scripts/pair_filter.py`, PyTorch on MPS, float32): 512 samples per pair,
+The filter of B (`spike/scripts/pair_filter.py`, PyTorch on MPS, float32): 512 samples per pair,
 points in one isotropic scale, null space by Gauss-Jordan elimination, cubic in closed form, squared Sampson
 error up to 16 px² (COLMAP's 4 px). Pairs with more than 128 raw matches skip it: 95% of the degenerate pairs
 have 43 or fewer.
@@ -119,53 +115,73 @@ options for IMG_2006; cameras within 5° and 5% of the scene radius:
 | truck, 251 photos | filter | 363 s | 12,530 | 251 of 251, median 0.07° |
 | | 2,000 trials | 759 s | 12,449 | 251 of 251, median 0.07° |
 
-### Recommendation
+### What was built
 
-**A now, B after matching.** A is one line and takes 175 of the 208 s that B would save on a 1000-frame video;
-the cameras on the three scenes are the same with either. B saves about 30 s more per video and has two other
-merits: it leaves COLMAP's defaults to the pairs that make the model (A verified 19,158 of them end to end, B
-19,257), and it makes matching every pair of many photos practical. On every pair of IMG_2065, verified in 2
-hours, the samples give about 2 min with B and about 30 with A. So B is worth writing if large photo sets
-matter, and optional for video. C could save at most what B leaves, under a minute per 1000 frames, for three
-estimators to port and maintain: rejected. D saves less than A.
+C without COLMAP's minimal solvers. Every model COLMAP fits to a pair is also a fundamental matrix, so the GPU
+only needs the 7-point solver, which works in float32, and the CPU brings the best samples to COLMAP's model:
 
-## Steps
+1. **`GeometrySearch`, on the GPU:** 4,096 fundamental matrices from 7 matches and 512 homographies from 4 per
+   pair, scored with COLMAP's MSAC on up to 512 matches. The best of each group of 32 trials comes back.
+2. **`EpipolarModels`, in double precision:** the best candidates become a pose, a pose with an unknown focal
+   (shared, or of one view) or a free fundamental matrix, and Levenberg-Marquardt refines them on their
+   inliers. One solver does all four, since they differ only in the parameters behind the matrix. Four
+   candidates are refined for a clear pair, sixteen for a weak one.
+3. **`GeometricVerifier`:** COLMAP's choice between epipolar geometry, plane or rotation, watermark and no
+   geometry, and the same rows in `two_view_geometries`.
 
-Each step ends with a check. A failed check stops the part and goes into `DECISIONS.md`.
+It takes 3.1 s on the 32,188 pairs of IMG_2065, against 246 s, and 2.2 s on the 26,185 of truck. The samples are seeded by the pair, so a run is
+repeatable, which COLMAP's is not.
 
-1. **V0, StudioCore: 2,000 trials.** The option in `SfMStep`. *Check:* the E thresholds, already met on the three
-   scenes with the prototype runs above; repeat IMG_2006 on 8 fresh verifications, as for the 10-inlier change.
-2. **M1, StudioCore: the fused kernel in `GPUMatcher`.** Same API and same rule; the MPS products and the two
-   top-2 kernels go. The existing tests stay as they are, plus scattered partners, images whose feature count
-   is not a multiple of 32, and images without features. *Check:* `RealGPUMatcherCheck` reproduces 100% of
-   COLMAP's matches with none extra; the 32,188 pairs of IMG_2065 are identical to the exhaustive run's; at
-   least 2× faster than today's matcher on a quiet machine.
-3. **V1, StudioCore: the pair filter (if approved).** A Metal kernel in which each thread draws one 7-point
-   sample, solves it and counts inliers; the generator is seeded with the pair id, so a run is repeatable.
-   `ColmapDatabase` also reads keypoint positions. Tests first, on synthetic pairs: a general scene, a plane and a pure rotation
-   with outliers are kept, random matches are rejected, degenerate samples (repeated or collinear points) do
-   no harm. *Check:* on IMG_2065 at least 99.8% of the verified pairs kept and at least 95% of the degenerate
-   ones rejected.
-4. **V2, StudioCore: `SfMStep`.** The filter runs between matching and `writeMatches`, for every matcher;
-   rejected pairs are not written, and COLMAP's default trials come back.
-5. **E, end to end.** `RealSfMCheck` on truck, IMG_2006 and IMG_2065. *Check, proposed for `PLAN.md`:*
-   registered images within 1% of the run with today's options, at least 99% of its cameras within 5° and 5%,
-   mean reprojection error within 0.02 px, and on IMG_2065 verification at least 3× faster with V0, 5× with V1.
+Differences from COLMAP, all deliberate:
 
-V0 and V2 raise the step version, so every project recomputes its SfM: best released together with S4 of
-`METAL_PORT.md`, which changes the same step.
+- **An estimated focal cannot go below a quarter of the image size** (127° along the long side). Without the
+  limit the refinement explained unrelated images with focals of 30-200 px: 222 wrong pairs on IMG_2065 instead
+  of 58.
+- The essential matrix is stored only when both focals are known. COLMAP also stores the one of an estimated
+  focal when it judges the focal reliable. The incremental mapper reads neither.
+- Homographies are refitted on normalized points, which finds more inliers, so a few more pairs count as planar
+  (556 of 19,201 changed from epipolar to planar, 142 the other way; COLMAP against itself: 250 and 274).
+- Only SIMPLE_RADIAL cameras without distortion are accepted, the ones `SfMStep` creates. Another model is an
+  error, to be handled when the Neo 2's camera model is decided.
 
-## Risks
+### Accuracy
 
-- **Weak pairs.** IMG_2006 holds together through pairs with 15-60 inliers (`DECISIONS.md`, 2026-12-10, "The
-  mapper registers images with 10 inliers"). The filter loses pairs with 19 inliers or fewer, and few of them;
-  the two reconstructions with each option came out whole, but E has to repeat them more often.
-- **Not measured:** photos with an EXIF focal length and projects with several cameras. COLMAP uses other
-  estimators there; the argument still holds, since an essential matrix and a homography also imply a
-  fundamental matrix. No dataset here covers them, and COLMAP's cost per pair will differ.
-- **Strong lens distortion** (the Neo 2 at 119.8° FOV) bends epipolar lines. COLMAP's uncalibrated estimators
-  ignore distortion too, so the filter should not lose more than they do; to be checked on the first capture.
-- **Timings** other than those marked as quiet were taken while other jobs used the machine.
+COLMAP does not agree with itself, as its RANSAC is unseeded, so its own spread is the measure. "Wrong" pairs are
+those whose inliers do not fit the poses of the reference model (`spike/scripts/pair_truth.py`):
+
+| | Verified | Lost | Extra | Right | Wrong |
+|---|---|---|---|---|---|
+| IMG_2065, COLMAP | 19,294 | | | 19,219 | 54 |
+| IMG_2065, COLMAP again | 19,259 | 83 | 48 | 19,184 | 54 |
+| IMG_2065, ours | 19,359 | 93 | 158 | 19,275 | 58 |
+| IMG_2006, COLMAP | 5,846 | | | 5,844 | 0 |
+| IMG_2006, COLMAP again | 5,838 | 22 | 14 | 5,836 | 0 |
+| IMG_2006, ours | 5,887 | 16 | 57 | 5,884 | 0 |
+
+No pair with 25 or more inliers in one is missing from the other, on these and on truck (`RealVerifierCheck`).
+
+The mapper on our geometries, cameras within 5° and 5% of the reference:
+
+| Scene | Cameras | Mean error |
+|---|---|---|
+| IMG_2065, 1000 frames | 984 of 986, median 0.06° | 0.665 px (COLMAP 0.667) |
+| IMG_2006, 250 frames, 8 seeds | 246 of 246 in 8 of 8, median 0.03-0.07° | 0.828-0.830 px (0.829-0.830) |
+| truck, 251 photos | 251 of 251, median 0.07° | 0.564 px (0.563) |
+
+The whole `SfMStep` on truck (`RealSfMCheck`): 251 of 251 photos, all within tolerance, 0.574 px.
+
+IMG_2065 in the app (Debug build, automatic matching, quiet machine): SfM in 8 min 23 s, of which extraction 2 min
+13 s (still COLMAP's), loop pairs and matching 1 min 50 s, verification 4 s, mapping 4 min 16 s. One model of 985
+of 1001 images, 0.66 px, 984 of 986 cameras within tolerance of the exhaustive model.
+
+## Open points
+
+- **Not measured on real data:** photos with an EXIF focal length and projects with several cameras. Synthetic
+  tests cover both, but no dataset here does.
+- **Strong lens distortion** (the Neo 2 at 119.8° FOV) bends epipolar lines. COLMAP's estimators without a focal
+  prior ignore it too; to be checked on the first capture.
+- `SfMStep` is at version 8 here and also on `feat/m2-metal-sift` (S4 of `METAL_PORT.md`), with different outputs.
+  Merged, it must be 9, or a project computed with one of the two would pass for up to date.
 
 ## Sources
 
