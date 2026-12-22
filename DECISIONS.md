@@ -16,6 +16,22 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: The new SfM trains as well as the old one on IMG_2065
+**Status:** measured
+**Context:** poses and reprojection errors of the new pipeline (Metal SIFT, matching and verification, our COLMAP) match the old ones, but no splat had been trained on them.
+**Measured:** Brush `d43bd1e`, 30k steps, seed 42, refine every 1000, every 8th view held out, one run each:
+
+| Poses | PSNR | SSIM | Splats | Far share | Held-out views |
+|---|---|---|---|---|---|
+| old (exhaustive matching, 986 images), 2026-12-14 | 25.66 | 0.904 | 2,135,250 | 9.0% | its own |
+| new (`SfMStep` version 9, 985 images) | 25.51 | 0.903 | 2,134,209 | 9.4% | 124 |
+| old without `IMG_2065_01314` (985 images) | 25.55 | 0.904 | 2,141,888 | 9.0% | the same 124 |
+
+On the same views the two differ by 0.04 dB, as much as the four runs of 2026-12-14 among themselves: no loss from the new SfM.
+**Why the third run:** Brush holds out every 8th image in name order. The new model lacks one image, so from there on the choice shifts by one, and only 40 of 124 views were those of the old run. **Scores of two models compare only if they have the same images:** remove the difference with COLMAP's `image_deleter` first. That image had 10 observations, the minimum to be registered, so it comes and goes between runs.
+**Not measured:** training time (Rust builds ran beside both runs), and version 10 of the step, which changes which pairs count as planar.
+**Sources:** `video/check_own_colmap_2065`, `video/check_old_poses_2065`; `split_eval_every` in Brush's `brush-dataset/src/formats/mod.rs`.
+
 ## 2026-12-22: A pair is planar above 83% homography inliers, not COLMAP's 80%
 **Status:** decided
 **Context:** on IMG_2006 the mapper did more work on `GeometricVerifier`'s pairs than on `geometric_verifier`'s (open point of the merge, below). A planar pair keeps only the homography's inliers. When the mapper starts from such a pair, the first model is wrong: at 25-33 images the global bundle adjustment filters every camera, and the mapper starts again, 8-15 s later. COLMAP fits homographies on raw pixels; ours, on normalized points, have more inliers, so with the same 0.8 more pairs were planar (356 against 264-282), among them 269-282 and 269-283, two of the mapper's favorite starts (0.82 and 0.81).
