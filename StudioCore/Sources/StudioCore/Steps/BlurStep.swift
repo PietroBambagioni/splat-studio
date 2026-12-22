@@ -26,11 +26,21 @@ public struct BlurReport: Codable, Equatable, Sendable {
     public var entries: [Entry]
 }
 
-public enum BlurError: Error, Equatable {
+public enum BlurError: Error, Equatable, LocalizedError {
     case missingFrameIndex
     /// Overrides name frames that do not exist, e.g. after the frames were extracted again.
     case unknownFrames([String])
     case noFramesSelected
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingFrameIndex: "The frames step's output has no frame index; run the frames step again."
+        case .unknownFrames(let names):
+            "Manual choices name \(names.count) frames that no longer exist, \(names.prefix(3).joined(separator: ", "))"
+                + (names.count > 3 ? "…" : "") + ". Revert them and choose again."
+        case .noFramesSelected: "No frame is kept: keep at least one."
+        }
+    }
 }
 
 /// Scores every frame's sharpness and keeps the sharpest candidate of each group, so coverage

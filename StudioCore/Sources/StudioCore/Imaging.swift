@@ -5,11 +5,23 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum ImagingError: Error, Equatable {
+enum ImagingError: Error, Equatable, LocalizedError {
     case unreadableImage(path: String)
     case unsupportedPixelFormat(OSType)
     case vImage(Int)
     case writeFailed(path: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadableImage(let path): return "Cannot read the image \(path)."
+        case .unsupportedPixelFormat(let format):
+            // Pixel formats are four-character codes, such as 'BGRA'.
+            let code = String(decoding: withUnsafeBytes(of: format.bigEndian) { Array($0) }, as: UTF8.self)
+            return "Unsupported pixel format '\(code)'."
+        case .vImage(let code): return "Image processing failed with vImage error \(code)."
+        case .writeFailed(let path): return "Cannot write \(path)."
+        }
+    }
 }
 
 /// Image conversions shared by the frame and blur steps.

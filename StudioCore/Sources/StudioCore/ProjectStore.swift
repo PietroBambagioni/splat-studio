@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ProjectError: Error, Equatable {
+public enum ProjectError: Error, Equatable, LocalizedError {
     case notAProject(path: String)
     case alreadyExists(path: String)
     case unsupportedSchemaVersion(Int)
@@ -13,6 +13,21 @@ public enum ProjectError: Error, Equatable {
     case invalidStepOrder
     /// The pipeline is already running in this project.
     case pipelineBusy
+
+    public var errorDescription: String? {
+        switch self {
+        case .notAProject(let path): "\(path) is not a project: it has no \(ProjectStore.manifestName)."
+        case .alreadyExists(let path): "\(path) already holds a project."
+        case .unsupportedSchemaVersion(let version):
+            "The project was written by another version of Splat Studio, schema \(version)."
+        case .sourceExists(let name): "The project already has a source named \(name)."
+        case .unsupportedSource(let name): "\(name) is neither a video nor a photo."
+        case .missingSource(let path): "\(path) is missing from the project folder."
+        case .noSources: "The project has no sources: import a video or photos first."
+        case .invalidStepOrder: "The steps to run are not in pipeline order."
+        case .pipelineBusy: "The project is already running the pipeline or a training run."
+        }
+    }
 }
 
 /// A project folder: owns `project.json`, its only writer, and the step directories.

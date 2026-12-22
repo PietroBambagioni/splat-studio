@@ -39,7 +39,7 @@ enum SourceKind {
     }
 }
 
-public enum FramesError: Error, Equatable {
+public enum FramesError: Error, Equatable, LocalizedError {
     case invalidParameters
     case unsupportedSource(name: String)
     case noVideoTrack(name: String)
@@ -47,6 +47,17 @@ public enum FramesError: Error, Equatable {
     /// Two sources produce the same frame name, e.g. `A.MOV` and `A.MP4`.
     case duplicateFrameName(String)
     case noFrames
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidParameters: "The frame parameters are out of range."
+        case .unsupportedSource(let name): "\(name) is neither a video nor a photo: remove it from the sources."
+        case .noVideoTrack(let name): "\(name) has no video track."
+        case .emptyVideo(let name): "\(name) has no frames."
+        case .duplicateFrameName(let name): "Two sources give the frame name \(name): rename one of them."
+        case .noFrames: "The sources gave no frames."
+        }
+    }
 }
 
 /// Extracts frames from videos and normalizes photos into upright sRGB JPEGs.
