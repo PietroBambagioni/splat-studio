@@ -79,7 +79,7 @@ MyScene/
 Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 
 - Each step reads the previous step's output, writes into a temporary directory and, on success, swaps it with its output directory in one atomic rename (`renamex_np` with `RENAME_SWAP`). On failure or cancellation the step is `failed`, the partial output is deleted and the previous output stays.
-- A step's fingerprint is the SHA-256 of its id, implementation version, parameters and the upstream fingerprint. Same fingerprint, status `done` and output directory present: the step is skipped.
+- A step's fingerprint is the SHA-256 of its id, implementation version, parameters, the upstream fingerprint and, for the steps that run COLMAP, its version and build hash. Same fingerprint, status `done` and output directory present: the step is skipped.
 - Starting a step removes the records of every step after it. Fingerprints alone would miss a rerun with unchanged inputs but a different output (COLMAP's RANSAC is not deterministic).
 - The chain starts from the sources' fingerprint. Each source is hashed (SHA-256) at import; later runs compare size and modification time and hash again only if one of them changed, so a copy that only touches the date invalidates nothing.
 - A step found in `running` state when a project is opened (crash, force quit) is marked `failed` and rerun from scratch; leftover temporary directories are deleted.
@@ -217,5 +217,5 @@ M5 accepted by Pietro on 2026-12-10; M4 and M5 merged into `main`.
 
 - **Brush has no release since v0.3.0 (Sep 2025)** and `main` builds against git branches of burn and of a cubecl fork. `Cargo.lock` pins their commits, but a deleted branch can make them unfetchable. Mitigated: `spike/tools/brush-main-d43bd1e/` holds the binary, the source tree and every dependency vendored with `cargo vendor` (1.0 GB); an offline build from it (`cargo build --release --locked --offline -p brush-cli`, empty `CARGO_HOME`) succeeded. The folder is outside git: back it up. Keep the trainer isolated in one module; msplat (2.7× faster, 0.8 dB lower) is the fallback.
 - **SuperSplat and WebKit.** The editor depends on WebGPU in `WKWebView` and on the `window.editor` API of the pinned SuperSplat version; both are external. Upgrade SuperSplat only deliberately, rerunning the M5 checks. If WebGPU in `WKWebView` breaks, the fallback is opening the bundled build in Safari.
-- **The pinned COLMAP still links against Homebrew dependencies** (faiss, Ceres, Boost, …) that keep upgrading. If an upgrade breaks it, build COLMAP 4.2.1 from its release tag and keep the binary in the project.
+- **The pinned COLMAP still links against Homebrew dependencies** (faiss, Ceres, Boost, …) that keep upgrading. If an upgrade breaks it, build COLMAP 4.2.1 from its release tag and keep the binary in the project. Another COLMAP build changes the SfM and undistort fingerprints, so their outputs are recomputed (see `DECISIONS.md`).
 - **Hard captures will make COLMAP fail.** M2 diagnostics are there to explain why, not to make every capture work.

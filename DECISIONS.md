@@ -16,6 +16,51 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-22: Abandoned tools and data deleted
+**Status:** approved by Pietro
+**Context:** the project folder took 44 GB, 26 GB of it in build caches and the tools of closed experiments.
+**Decision:** deleted `spike/tools/src/brush-depth` (11 GB, almost all its cargo `target`) and `spike/tools/brush-depth-f626ea1`, the depth experiment of 2026-12-15, keeping the merge of PR #497 as `spike/tools/brush-depth-f626ea1.patch` (89 KB, `git am` onto Brush `d43bd1e`); `spike/tools/src/brush-main/target` (4.5 GB of cargo cache); `spike/tools/loopmap` and `spike/tools/loopmap_ckpt` (5.1 GB, kept as a fallback on 2026-12-10; the weights download again from Hugging Face after accepting their license); `spike/runs` (2.6 GB, the M0 trainer runs, whose numbers are in `PLAN.md`); `spike/data/tandt_download` (`tandt_db.zip`, already extracted into `spike/data/tandt` and `spike/data/holdout`) and `spike/data/iphone_1992` (the first capture, dropped in M0); `spike/tools/brush-v0.3.0` and `spike/tools/src/brush-v0.3.0` (the M0 comparison only); the worktree `.claude/worktrees/m3-training` (branch `docs/m4-m5-acceptance`, merged into `main`; the branch stays). The folder went from 44 to 18 GB. `spike/scripts/bench_trainers.sh` and `loopmap_poses.py` need their tools fetched again to run.
+**Kept:** `spike/tools/brush-main-d43bd1e` (the offline rebuild of the Risks in `PLAN.md`), the SuperSplat build (bundled in the app), msplat (the fallback trainer), `spike/.venv`, the datasets the checks use, and every project in `video/`.
+
+## 2026-12-22: Raw match counts tell which exhaustive pairs will verify
+**Status:** decided (analysis only; nothing changed)
+**Context:** the 1000-frame exhaustive SfM of IMG_2065 spent 2 h 1 min of its 3 h 13 min in `geometric_verifier` (2026-12-14).
+**Measured** on `video/exp_2065_1000x4_exh/colmap/database.db`: the GPU matcher compared 500,500 pairs, 362,518 had at least 15 mutual matches and went to verification, and 27,976 (7.7%) came out with at least 15 inliers. Keeping only pairs with more raw matches, the share of verified pairs kept, overall and for pairs more than 50 frames apart (13,807 loop closures, about 13 s of video):
+
+| Raw matches at least | Pairs to verify | Verified kept | Far verified kept |
+|---|---|---|---|
+| 15 (now) | 362,518 | 100% | 100% |
+| 20 | 271,017 | 99.97% | 99.99% |
+| 25 | 184,875 | 99.73% | 99.80% |
+| 30 | 118,264 | 98.72% | 98.94% |
+| 40 | 48,191 | 93.32% | 92.24% |
+
+Sequential pairs plus the k pairs with the most raw matches per image do worse: frames close in time fill the k places, and k = 10 to 80 keeps 14% to 92% of the non-sequential verified pairs.
+**Proposal, not applied:** a threshold of 25 or 30 raw matches in `SfMStep` before verification (not in `GPUMatcher`, which must keep COLMAP's rule), checked by running the mapper on a filtered copy of that database. A second saving: `GPUMatcher` computes both A·Bᵀ and B·Aᵀ, where one product and a row-wise top-2 would halve the FLOPs of the 55 min of matching.
+**Sources:** the database above, queried read-only with `sqlite3`.
+
+## 2026-12-22: Sources must be videos or photos, and can be removed
+**Status:** decided
+**Context:** drag and drop imported any file; the frames step then failed on every run, and a source could only be taken out by editing `project.json`.
+**Decision:** `importSource` refuses a file whose extension is neither a movie nor an image type (`SourceKind`, the rule the frames step applies) with `ProjectError.unsupportedSource`. `removeSource(path:)` deletes the copy in `source/`, then the record: the frames step reads every file in `source/`, so a file left without its record would still be extracted. The app offers Remove from Project… in a source's context menu, after a confirmation. Not checked by clicking: opening a context menu needs the Accessibility permission (2026-12-10).
+
+## 2026-12-22: COLMAP's build enters the SfM and undistort fingerprints
+**Status:** approved by Pietro, with the one-time migration
+**Context:** a step's fingerprint covered its id, version, parameters and upstream, not the COLMAP that ran it. COLMAP 4.2.1_5 is pinned in Homebrew, but its dependencies keep upgrading and a pin can be lost; outputs of another build would have looked current. `run.json` already records the trainer's hash for the same reason.
+**Decision:** `PipelineStep.toolIdentity()` (nil by default) enters the fingerprint as `tool`, left out of the JSON when nil, so the frames and blur fingerprints do not change. `SfMStep` and `UndistortStep` return `ToolIdentity.colmap`: the line `colmap version` prints, and a SHA-256 over the executable and the `libcolmap*.dylib` in the `lib` folder beside its `bin`, symlinks resolved. Homebrew's `colmap` is a 690 KB launcher linking 22 `libcolmap_*` libraries (31 MB) of its keg, so the executable alone would say little. The libraries of other formulae (Ceres, Boost, Qt, SuiteSparse…) are left out: they upgrade with unrelated tools, and each upgrade would rerun SfM (3 h on the 1000 frames of IMG_2065). `sfm.json` records the identity (`colmap`, optional, so older reports still decode); `SfMStep` stays at version 5, since the models do not change. The identity takes 0.15 s, about 2 s on the first call after a while (COLMAP loads its libraries).
+**Migration:** a step recorded before this change (its fingerprint equal to the old formula along the old chain) is re-signed instead of recomputed when the installed build has the hash of the pinned 4.2.1_5 (`d43de11c…a488`), the only build used since 2026-12-09; any other build recomputes it. Checked on APFS clones of `video/camera` and `video/exp_2065_1000x4_exh`: frames and blur kept their fingerprints, SfM and undistort were re-signed, no step ran, and a second run was up to date too. Both projects have had an empty `source/` since 2026-12-17 (the video was removed to save space), so their pipeline stops at `missingSource` until `IMG_2065.MOV` is back; the check used a sparse file with the recorded size and date.
+**Alternatives:** the executable alone (misses a rebuild that leaves the launcher unchanged); every Homebrew library COLMAP loads (reruns SfM after unrelated upgrades); no migration (every project recomputes SfM once).
+**Sources:** `otool -L` and `DYLD_PRINT_LIBRARIES` on `/opt/homebrew/Cellar/colmap/4.2.1_5/bin/colmap`; `RealColmapIdentityCheck`.
+
+## 2026-12-22: Smaller fixes from the code review
+**Status:** decided
+- New Project is refused while a job runs, as Open was: the job kept running out of sight, could not be cancelled, and reopening its project put a second store on the folder.
+- Project, frames, blur and imaging errors have descriptions; the app showed enum dumps such as `sourceExists(name: "IMG_2065.MOV")`.
+- `EditorSession.exportPLY` fails with `exportNotStarted` when SuperSplat's export returns and no download starts within 10 s; nothing else ended the wait, and Save stayed disabled until a restart.
+- Test videos are written with `appendImmediately` in a polling loop. The receiver's async `append` never returned in 2 of about 7 runs while Brush trained, hanging `swift test`, and a Swift Testing time limit could not stop it (the wait ignores cancellation). After the change, 15 of 15 runs passed during training. Source: [Apple forums, thread 813867](https://developer.apple.com/forums/thread/813867).
+- The pruning loop of a training run no longer prunes once more when cancelled, and pruning skips exports another pass deleted: the two passes at the end of training raced, and the second to delete a file stopped early, leaving superseded exports behind.
+- Removed: the progress parsing of COLMAP's exhaustive matcher and `ColmapDatabase.matchCount()`, unused since the GPU matcher took over matching.
+
 ## 2026-12-15: Depth supervision on IMG_2065 changes nothing measurable
 **Status:** decided (experiment; nothing changed in the app)
 **Context:** Pietro asked whether a LiDAR camera would give better splats. Depth maps help a trainer only if it has a depth loss: Brush has none on main (`d43bd1e`); PR #497 (open, conflicting) adds an L1 loss on inverse depth from float32 TIFFs in `depth/`, with the depth blending weights detached so it moves positions only. No Metal trainer has one (OpenSplat, msplat, MetalSplat lists it as out of scope); gsplat, DN-Splatter and LichtFeld Studio need CUDA. Before any LiDAR capture, the test was whether depth helps at all, with monocular depth standing in for LiDAR.
@@ -28,6 +73,7 @@ Format, newest first:
 | depth 0.7 | 25.69 | 0.9038 | 2,136,553 | 9.66% | 29 min |
 
 "Far share" (`spike/scripts/floater_proxy.py`) is the share of splats with opacity above 0.5 farther than 10 SfM point spacings (0.10 units) from any SfM point; it does not read the depth maps. On the earlier runs it was 23.6% (base), 25.5% (opac), 21.8% (grow), so it tracks the floaters `refine1000` removed. Depth moved none of the measures beyond seed noise and costs 25% more time. Wider changes were not tried, because every measure was flat: a schedule decaying the weight as 3DGS does, a weight above 0.7. For this capture a LiDAR would help the poses (ARKit tracking through the turns), not the splats; better capture (walking the perimeter instead of turning in place) remains the cheaper fix. The proxy cannot see floaters in front of textureless walls, where SfM has no points; the exports are there for a look in the editor.
+**Amended 2026-12-22:** the source tree and the binary were deleted; the merge is kept as `spike/tools/brush-depth-f626ea1.patch` (see "Abandoned tools and data deleted").
 **Alternatives:** porting a depth loss into msplat (Metal code of our own, more work than the PR); the PR's `--estimate-metric-scale` (one global scale; unneeded with per-image alignment). Depth Anything V2 Large is CC-BY-NC 4.0 (Small is Apache 2.0): fine in `spike/`, a pending decision before the product.
 **Sources:** https://github.com/ArthurBrussee/brush/pull/497; gsplat `examples/simple_trainer.py` (`depth_lambda`, `scene_scale`); graphdeco-inria/gaussian-splatting `utils/make_depth_scale.py`; https://huggingface.co/depth-anything/Depth-Anything-V2-Large-hf; `video/exp_2065_depth/{summary.txt,depth_fit.tsv,*/train.log}`.
 
@@ -172,6 +218,7 @@ PSNR differs by at most 0.04 dB, within the 0.025 dB that seeds 42 and 7 differe
 
 Two COLMAP mappers agree with each other within 0.1°; LoopMap is ten times further from both. The PSNR gap mixes poses and images (COLMAP's dataset is undistorted, LoopMap's uses the original frames, and every 8th of 250 instead of 243 images is held out), but it is what each pipeline would deliver end to end. On H200 the authors report 279 s for 500 frames; here 250 frames take 41 min.
 **Decision:** LoopMap does not enter the product: on this Mac it is 10-20× slower than COLMAP, needs 30 GB and a 4.6 GB model, and trains 1 dB worse on a capture COLMAP handles. Its strength, posing every frame without gross errors, matters only when COLMAP fails, and since the incremental mapper none of our captures does. It is revisited as a fallback if a capture fails; the spike environment and weights stay in `spike/tools/`.
+**Amended 2026-12-22:** the environment and weights were deleted at Pietro's request (see "Abandoned tools and data deleted").
 **Alternatives:** LoopMap as the default pose estimator (slower and less accurate here); as a fallback wired in now (a PyTorch runtime and a 4.6 GB model for a failure we have not seen); as an initializer for COLMAP (not tested).
 **Sources:** [paper](https://arxiv.org/abs/2612.10865), [code](https://github.com/facebookresearch/loopmap); `spike/scripts/loopmap_poses.py`, project `video/loopmap_2006`.
 
