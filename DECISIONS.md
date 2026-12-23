@@ -16,8 +16,26 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: The app keeps its Brush until our own trainer is ready, then both new trainers go in together
+**Status:** decided by Pietro
+**Context:** with the Brush the app ships, a long video trains in 23 to 45 minutes. Two experiments of today take 1 to 4 minutes for a better score: the changed Brush of the next entry, ready for the app, and a trainer of our own (`exp/instantgs-metal`: the recipe of InstantGS in Swift and Metal), which still lacks what the app needs around it. The proposal was to ship the first while waiting for the second.
+**Decision:** no change to the app now, not even the changed Brush. When the trainer of our own is ready, everything goes in at once. `PLAN.md` still excludes a custom trainer: that line changes with it.
+**Measured** on this Mac, every 8th photo held out: PSNR, SSIM, time from the launch to the last PLY. In brackets the PSNR with the best factor per channel for each photo, the fair one when a trainer corrects the exposure:
+
+| | Brush as shipped, 30,000 steps | changed Brush | trainer of our own, not final |
+|---|---|---|---|
+| IMG_2065, 985 photos | 25.51 (25.73), 0.904, 23-32 min | 26.1 (26.3), 0.904, 1.9 min; 26.94 (27.15), 0.914, 4.4 min | 26.5 (26.8), 0.906, 2.9 min; 26.93 (27.27), 0.913, 4.4 min |
+| IMG_2006, 225 photos | 36.90, 0.969, 17.7 min | 36.6 (37.3), 0.970, 1.6 min; 37.28 (37.74), 0.971, 3.2 min | 37.52 (37.85), 2.2 min |
+| truck, 251 photos | 26.18, 0.897, 25-29 min | 25.78, 0.900, 4.3 min; 26.08, 0.902, 8.0 min | 26.41, 1.6 min |
+| Peak memory on IMG_2065 | 9.6 GB | 11.6 GB; 15.1 GB | 13.4 GB in the first run |
+
+**Still missing in the trainer of our own:** it is a command line program without progress, cancelling or snapshots, and places that few photos see come out worse, and different at every run (the first photo of IMG_2006 between 19.6 and 28.5 dB, against 29.0 and 31.5 in two runs of the changed Brush).
+**To do in the app for the changed Brush:** ship its binary, add an optional field to `Brush.Parameters` (and so to `run.json`) for the recipe, and a picker to the Training view; old runs keep their meaning.
+**Before they go in,** look at a model of each in the editor: held-out photos are all near the path of the camera, so these numbers say little about what is seen from elsewhere.
+**Alternatives:** the changed Brush in the app right away, as proposed: faster trainings sooner, but two changes to the Training view and to `run.json` instead of one.
+
 ## 2026-12-23: Where Brush spends a training step, and a changed Brush that trains long videos in minutes
-**Status:** measured on `exp/m3-fast-training`; which trainer the app ships waits for Pietro, see `PENDING_DECISIONS.md`
+**Status:** measured on `exp/m3-fast-training`; it goes into the app together with our own trainer, see the entry above
 **Context:** Pietro asked for a training 1000× faster. On this Mac that is out of reach: 45 minutes would become 2.7 seconds, as long as it takes to decode the 985 photos of IMG_2065 once, and InstantGS, the fastest published method, needs 2 seconds for truck on an RTX 5090. The question became how much of a step, and how many steps, are needed for the quality of upstream's 30,000.
 **Where the time went.** GPU time by kernel, IMG_2065 at 1064×1892, 50 steps from a trained model of 2.13M splats: 56 ms, of which about 25 to update the 93% of the splats the view did not show (dense Adam, refine statistics), 12 in the backward rasterizer, 8 in the backward of the loss, 3.5 in the forward rasterizer. For about 7 ms more per step the GPU waited for the CPU.
 **Decision:** a patch to Brush `d43bd1e` in `spike/brush`, and recipes for short trainings on top of it (`train.py`). Its README says what a step no longer does and what the new options are. A full-size step from trained models, on a quiet machine: 59.6 → 19.0 ms with 2.13M splats, 106.3 → 32.4 ms with 4.52M.
@@ -58,7 +76,7 @@ On IMG_2065, LPIPS (VGG, every other held-out photo) is 0.293 for upstream, 0.29
 - *From InstantGS*, on truck at 6,000 steps: its beta1 of 0.6 and its pruning by Adam's second moment do nothing or cost 0.2 dB here. Its split along the longest axis brings 0.2 dB on truck but nothing on IMG_2065 (25.86 against 25.88 dB, and slower).
 - *Pruning the trained model without retraining*: 30% fewer splats cost 0.6 dB.
 
-**The other experiment**, `exp/instantgs-metal`, ports InstantGS to a trainer of our own: better on truck and IMG_2006 in less time, the same on IMG_2065. The comparison is in `PENDING_DECISIONS.md`. Ablations on a copy of it, truck, 26.14 dB in 52 s as it is: with the loss of 3DGS 25.67 in 28 s, with Brush's split 25.88, without pruning 26.20, without splits on a grid 26.10. Its loss and its split are what matters. The exposures, which help here, cost it 0.3 dB on both videos.
+**The other experiment**, `exp/instantgs-metal`, ports InstantGS to a trainer of our own: better on truck and IMG_2006 in less time, the same on IMG_2065. The comparison is in the entry above. Ablations on a copy of it, truck, 26.14 dB in 52 s as it is: with the loss of 3DGS 25.67 in 28 s, with Brush's split 25.88, without pruning 26.20, without splits on a grid 26.10. Its loss and its split are what matters. The exposures, which help here, cost it 0.3 dB on both videos.
 **Checked:** Brush's own tests and 26 new ones, 175 in all on the Metal runtime of the trainer: gradients against finite differences, deferred Adam against the dense one in double precision, images against references. `RealBrushSpikeCheck` passes on truck (within 0.1 dB of M0), and IMG_2065 with upstream's arguments is within the 0.25 dB that `PLAN.md` allows between runs. Not checked: Brush's own app and its C bindings, which we do not use.
 **Noticed in Brush, not touched:** in `get_tile_offsets`, if padding rows follow the last real tile, that tile's end is never written. Brush's image cache (6 GiB by default) does not hold all the photos of IMG_2065.
 **Sources:** [InstantGS](https://arxiv.org/abs/2612.29510) and [its code](https://github.com/jonggul2/InstantGS); [HiGS](https://arxiv.org/abs/2611.31918) (deferred updates); [DashGaussian](https://arxiv.org/abs/2503.18402) and [TurboGS](https://arxiv.org/abs/2606.15924) (resolution schedules, sampled pixels); [EDGS](https://arxiv.org/abs/2504.13204) and [The Role of Initialization](https://arxiv.org/abs/2603.20714) (first splats); [Robust Gaussian Splatting](https://arxiv.org/abs/2404.04211), [Park et al.](https://openaccess.thecvf.com/content_cvpr_2016/html/Park_Efficient_and_Robust_CVPR_2016_paper.html) and [Moulon et al.](https://hal-enpc.archives-ouvertes.fr/hal-00873517) (exposure from tracked points); [FastGS](https://arxiv.org/abs/2511.04283); [Grendel](https://arxiv.org/abs/2406.18533) (batches of views).
