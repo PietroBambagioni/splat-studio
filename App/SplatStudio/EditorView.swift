@@ -21,7 +21,7 @@ struct EditorView: View {
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: model.runs.map { "\($0.folder.lastPathComponent) \($0.run.status)" }) {
+        .task(id: model.runs.map { "\($0.folder.lastPathComponent) \($0.run.status) \($0.archive != nil)" }) {
             editor.reload(runs: model.runs)
             #if DEBUG
             await openFromArguments()
@@ -178,6 +178,6 @@ private struct EditorWebView: NSViewRepresentable {
 }
 
 /// A binding that is true while `value` holds something; setting it false clears `value`.
-private func isPresented<T>(_ value: Binding<T?>) -> Binding<Bool> {
+func isPresented<T>(_ value: Binding<T?>) -> Binding<Bool> {
     Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
 }

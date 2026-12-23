@@ -9,6 +9,8 @@ struct TrainingView: View {
     let openInEditor: (ProjectModel.RunEntry) -> Void
     /// The run in the preview. Nil follows the newest run, so a run shows while it trains.
     @State private var selection: URL?
+    /// The run to archive, once confirmed.
+    @State private var runToArchive: ProjectModel.RunEntry?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -25,7 +27,7 @@ struct TrainingView: View {
         .task(id: model.datasetFingerprint) {
             await model.preview.loadSparseModel(root: model.root, fingerprint: model.datasetFingerprint)
         }
-        .task(id: PreviewedRun(folder: previewedRun?.folder, status: previewedRun?.run.status)) {
+        .task(id: PreviewedRun(folder: previewedRun?.folder, status: previewedRun?.run.status, archive: previewedRun?.archive)) {
             guard let run = previewedRun else { return }
             let isTraining = run.run.status == .running
             repeat {
@@ -34,11 +36,17 @@ struct TrainingView: View {
                 try? await Task.sleep(for: .seconds(2))
             } while !Task.isCancelled
         }
+        .confirmationDialog("Archive the splats of this run?", isPresented: isPresented($runToArchive), presenting: runToArchive) { run in
+            Button("Archive") { model.archive(run) }
+        } message: { _ in
+            Text("They go into one file, 6 to 8 times smaller, and the original PLY is deleted. Restoring brings back the compressed splats, about 0.1 dB below the original.")
+        }
     }
 
     private struct PreviewedRun: Hashable {
         let folder: URL?
         let status: TrainingRun.Status?
+        let archive: URL?
     }
 
     private var previewedRun: ProjectModel.RunEntry? {
@@ -51,7 +59,7 @@ struct TrainingView: View {
                 "No Runs", systemImage: "cube.transparent",
                 description: Text("Each training run gets its own folder in runs/."))
         } else {
-            List(model.runs, selection: $selection) { RunRow(model: model, entry: $0, openInEditor: openInEditor) }
+            List(model.runs, selection: $selection) { RunRow(model: model, entry: $0, openInEditor: openInEditor) { runToArchive = $0 } }
                 .listStyle(.inset)
         }
     }
@@ -138,6 +146,7 @@ private struct RunRow: View {
     let model: ProjectModel
     let entry: ProjectModel.RunEntry
     let openInEditor: (ProjectModel.RunEntry) -> Void
+    let archive: (ProjectModel.RunEntry) -> Void
 
     var body: some View {
         let run = entry.run
@@ -150,6 +159,13 @@ private struct RunRow: View {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(.secondary)
                             .help("Trained on an older dataset.")
+                    }
+                    if model.archivingRun == entry.folder {
+                        ProgressView().controlSize(.mini)
+                    } else if entry.archive != nil {
+                        Image(systemName: "archivebox")
+                            .foregroundStyle(.secondary)
+                            .help("Archived. Restore the run to see or edit its splats.")
                     }
                 }
                 Text(settings)
@@ -174,7 +190,14 @@ private struct RunRow: View {
         }
         .contextMenu {
             Button("Open in Editor") { openInEditor(entry) }
-                .disabled(entry.run.status == .running)
+                .disabled(entry.run.status == .running || entry.archive != nil)
+            if entry.archive == nil {
+                Button("Archive…") { archive(entry) }
+                    .disabled(entry.run.status == .running || model.archivingRun != nil)
+            } else {
+                Button("Restore") { model.restore(entry) }
+                    .disabled(model.archivingRun != nil)
+            }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.folder]) }
         }
     }

@@ -21,6 +21,8 @@ final class ProjectModel {
     struct RunEntry: Identifiable {
         let folder: URL
         let run: TrainingRun
+        /// Holds the splats of an archived run; nil when they are in the folder.
+        let archive: URL?
         var id: URL { folder }
     }
 
@@ -57,6 +59,8 @@ final class ProjectModel {
     private(set) var trainingProgress: (stage: String, fraction: Double?)?
     private(set) var trainingStartedAt: Date?
     private var trainTask: Task<Void, Never>?
+    /// Folder of the run that is being archived or restored.
+    private(set) var archivingRun: URL?
     /// Created on first use: it sets up Metal.
     @ObservationIgnored lazy var preview = PreviewModel()
     /// Created on first use: it sets up a web view.
@@ -246,6 +250,26 @@ final class ProjectModel {
         }
     }
 
+    /// Puts the last splats of a run into an archive in its folder and deletes the snapshots.
+    func archive(_ entry: RunEntry) { changeArchive(of: entry) { try await TrainingRun.archive($0) } }
+
+    /// Puts the splats of an archived run back into its folder.
+    func restore(_ entry: RunEntry) { changeArchive(of: entry) { try await TrainingRun.restore($0) } }
+
+    private func changeArchive(of entry: RunEntry, _ change: @escaping @Sendable (URL) async throws -> Void) {
+        guard archivingRun == nil else { return }
+        archivingRun = entry.folder
+        Task {
+            do {
+                try await change(entry.folder)
+            } catch {
+                errorMessage = message(for: error)
+            }
+            archivingRun = nil
+            loadRuns()
+        }
+    }
+
     /// Cancels the pipeline run or the training, whichever is running.
     func cancel() {
         runTask?.cancel()
@@ -283,7 +307,7 @@ final class ProjectModel {
     /// Also takes the dataset fingerprint: undistortion may have replaced the dataset.
     private func loadRuns() {
         do {
-            runs = try store.runs().map { RunEntry(folder: $0.folder, run: $0.run) }
+            runs = try store.runs().map { RunEntry(folder: $0.folder, run: $0.run, archive: TrainingRun.archive(in: $0.folder)) }
             datasetFingerprint = try store.datasetFingerprint()
         } catch {
             errorMessage = "Cannot read the training runs: \(message(for: error))"

@@ -63,7 +63,7 @@ Checks on real data are test suites that run only when their environment variabl
 need COLMAP, Brush or captures, and take seconds to minutes); the variables are documented above
 each suite: `RealMediaChecks`, `RealColmapModelCheck`, `RealGPUMatcherCheck`, `RealSfMCheck`,
 `RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`, `RealColmapIdentityCheck`,
-`RealLoopPairsCheck`, `RealSIFTCheck`, `RealTrainersCheck`. Use `-c release` for timings. Put their output in `video/`.
+`RealLoopPairsCheck`, `RealSIFTCheck`, `RealTrainersCheck`, `RealArchiveCheck`. Use `-c release` for timings. Put their output in `video/`.
 Those that run COLMAP take the one named by `STUDIOCORE_COLMAP`: use the app's,
 `spike/tools/colmap-4.2.1-splat/colmap/bin/colmap`, not Homebrew's.
 

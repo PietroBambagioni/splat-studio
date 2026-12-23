@@ -182,7 +182,7 @@ Estimates assume full-time work.
 
 - Integration of Brush (see "Integrating Brush" under decisions). Done: `Trainer.run` runs brush-cli, and since 2026-12-23 our own `igs`, under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations). The app bundles both programs and starts runs from its Training view. Snapshots are `export_<step>.ply`, the step zero-padded to the width of the step count (`export_05000.ply` in a 30k run). IMG_2006 (247 images at 1920×1080) trains 30k steps in 17 min from the app, 7k steps in 3 min.
 - Few exposed parameters: iterations, SH degree. Done: steps, SH degree, and a switch that holds out every 8th image and scores it (off by default). Since 2026-12-22 also the refine interval (Brush's 200 by default). Since 2026-12-23 a trainer and a quality, Fast or High, whose steps follow from the number of photos; steps, SH degree and refine interval are left for Brush by steps.
-- Live progress and preview, cancellation, multiple runs per project. Done: progress and elapsed time, Cancel, the project's runs listed with their score and duration. The snapshots are shown in M4.
+- Live progress and preview, cancellation, multiple runs per project. Done: progress and elapsed time, Cancel, the project's runs listed with their score and duration. Since 2026-12-23 a run can be archived, 6-8 times smaller, and restored. The snapshots are shown in M4.
 
 **Verify:**
 

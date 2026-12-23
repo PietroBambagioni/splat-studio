@@ -16,9 +16,41 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: Runs can be archived: a compressed PLY in an Apple Archive
+**Status:** decided by Pietro
+**Context:** a trained PLY takes 248 bytes a splat, 430-730 MB a scene.
+**Decision:** "Archive…" on a run, after a confirmation, puts its files and its last snapshot, as a compressed PLY, into `runs/<id>/<id>.aar`, reads the archive back, and deletes the snapshots; if anything fails they stay. "Restore" writes the PLY again and deletes the archive. `run.json` does not change: a run is archived when its folder has the archive and no snapshot. Until it is restored it has no preview and does not open in the Editor.
+- The compressed PLY is the one of PlayCanvas, written and read by our own code (`CompressedPLY`): macOS opens the archive with a double click, and SuperSplat the file inside. A file written by the library of SuperSplat is among the fixtures.
+- An opaque splat comes back with a logit of 6.9, where that library writes infinity.
+
+**Measured** on the InstantGS High models of IMG_2006 (1.74 M splats) and IMG_2065 (2.94 M): each format written by the `splat-transform` 3.13.1 that comes with SuperSplat, turned back into a PLY, drawn by Brush on the held-out photos.
+
+| | IMG_2006 | PSNR | IMG_2065 | PSNR | Loses |
+|---|---|---|---|---|---|
+| PLY | 432 MB | 37.79 | 728 MB | 27.00 | - |
+| PLY, bytes separated, xz | 310 MB | 37.79 | | | nothing |
+| compressed PLY | 107 MB | 37.64 | 180 MB | 26.96 | 0.04-0.15 dB |
+| **compressed PLY in an LZFSE archive** | **56 MB** | 37.64 | **114 MB** | 26.96 | 0.04-0.15 dB |
+| SPZ 4 | 38 MB | 34.41 | 80 MB | | 3.4 dB |
+| SOG 3, color error 2 | 32 MB | 37.26 | | | 0.5 dB |
+| SOG 3 | 26 MB | 36.93 | 49 MB | 26.41 | 0.6-0.9 dB |
+
+**In the app**, on runs it had trained, scored before and after archiving and restoring:
+
+| | PLY | Archive | Archived in | PSNR |
+|---|---|---|---|---|
+| IMG_2006, InstantGS High | 439 MB | 57 MB | 0.9 s | 37.86 -> 37.73 |
+| IMG_2065, InstantGS High | 728 MB | 114 MB | 1.7 s | 27.01 -> 26.98 |
+| IMG_2006, Brush Fast | 201 MB | 29 MB | 0.4 s | 27.28 -> 27.27 (*) |
+
+(*) Low because this drawing does not follow the exposure of each photo, as the score in the app does: Brush by quality trains with `--match-exposures`, and its PLY has one exposure for the whole scene.
+**Alternatives:** SOG, twice as small again, but it loses 0.6-0.9 dB and needs Node; it is for the web, and SuperSplat exports it from the Editor tab. SPZ loses 3.4 dB, because it rounds the harmonics to 4-5 bits. Without any loss a PLY shrinks by 1.4 times only. Archiving a whole project, without `frames/`, `colmap/` and `dataset/`: they come back only from the source video, and the `source/` of today's IMG_2065 projects has none, only a file of zeros of the right size, or nothing.
+**Sources:** [PlayCanvas on splat formats](https://developer.playcanvas.com/user-manual/gaussian-splatting/formats/), [on its compressed PLY](https://blog.playcanvas.com/compressing-gaussian-splats/), [SOG](https://developer.playcanvas.com/user-manual/gaussian-splatting/formats/sog/), [SPZ](https://raw.githubusercontent.com/nianticlabs/spz/main/README.md).
+
 ## 2026-12-23: Experiments and build products of the new trainers deleted
 **Status:** asked by Pietro (the project folder took 106 GB)
 **Decision:** deleted from the worktree of the InstantGS experiment its training runs (30 GB; their scores are in the entries of today), except the best model of each scene: `2065_v_x5`, `2006_eb_x3`, `truck_v_x3` in `spike/runs/instantgs`. Deleted the builds of that worktree and the source tree that `spike/brush/build.sh` leaves next to `brush-cli` (4.5 GB each time): the app needs only the program. The disk gained 55 GB.
+- Also, chosen by Pietro from a list: the worktrees `fast-training` and `metal-matching`, whose branches are in `main` and stay; the snapshots before the last in every run of `exp_2065_1000x4_exh`, `check_old_poses_2065` and `check_own_colmap_2065`; the project `check_metal_2065`. The folder went from 106 to 41 GB.
 
 ## 2026-12-23: Two trainers in the app, ours and the changed Brush, with a quality instead of steps
 **Status:** decided by Pietro (option A of the proposal), after looking at two models of our trainer in SuperSplat
