@@ -7,7 +7,8 @@
 set -euo pipefail
 here=${0:A:h}
 tools=$here/../tools
-original=${${BRUSH_ORIGINAL:-$tools/brush-main-d43bd1e}:A}
+original=${BRUSH_ORIGINAL:-$tools/brush-main-d43bd1e}
+original=${original:A}  # Not in one expansion: zsh would garble the dashes of the default.
 [[ -d $original/source && -d $original/vendor ]] || { echo "no offline copy of Brush in $original"; exit 1 }
 work=$tools/brush-d43bd1e-fast
 rm -rf $work/source && mkdir -p $work && work=${work:A}
