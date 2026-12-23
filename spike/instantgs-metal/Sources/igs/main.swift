@@ -4,7 +4,7 @@ import ImageIO
 import InstantGS
 import UniformTypeIdentifiers
 
-// Usage: igs DATASET OUTPUT [--standard] [--seed N] [--box-scale X] [--dssim X] [--l2 X] [--fast] [--test-every N]
+// Usage: igs DATASET OUTPUT [--standard] [--seed N] [--box-scale X] [--dssim X] [--l2 X] [--max-splats N] [--fast] [--test-every N]
 // Trains on DATASET (images/ and sparse/0) and writes OUTPUT/final.ply, OUTPUT/renders/ with the held-out views, and OUTPUT/report.json.
 let arguments = Array(CommandLine.arguments.dropFirst())
 func value(_ name: String) -> String? { arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } }
@@ -19,6 +19,7 @@ var recipe = arguments.contains("--fast") ? Recipe() : .qualityTanksAndTemples
 if arguments.contains("--fast") { (recipe.dssim, recipe.boxScale) = (1, 0.7) }
 if arguments.contains("--standard") { (recipe.standardFilter, recipe.boxScale) = (true, 1) }  // For Brush and other viewers.
 if let v = value("--box-scale") { recipe.boxScale = Double(v)! }
+if let v = value("--max-splats") { recipe.maximumSplats = Int(v)! }
 if let v = value("--dssim") { recipe.dssim = Double(v)! }
 if let v = value("--l2") { recipe.l2 = Double(v)! }
 let dataset = try Dataset(URL(filePath: arguments[0]), testEvery: value("--test-every").map { Int($0)! } ?? 8)
@@ -40,7 +41,7 @@ for camera in dataset.test {
         width: photo.width, height: photo.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * photo.width, space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: CGDataProvider(data: data as CFData)!, decode: nil,
         shouldInterpolate: false, intent: .defaultIntent)!
-    let url = renders.appending(path: (camera.name as NSString).deletingPathExtension + ".png")
+    let url = renders.appending(path: ((camera.name as NSString).lastPathComponent as NSString).deletingPathExtension + ".png")
     let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(destination, image, nil)
     CGImageDestinationFinalize(destination)

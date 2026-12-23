@@ -27,6 +27,8 @@ public struct Recipe: Sendable {
     public var splitInterval = 40, splitThreshold = 0.0005 * 1.5
     public var splitShrink = 0.45, splitOffset = 1.0, splitOpacity = 0.8, splitMinimumOpacity = 0.005
     public var structureInterval = 200, structureOpacity = 1.0, structureScalePower = 1.0
+    /// Splits stop here; not in InstantGS, which has no limit and passes 4 million on a long video.
+    public var maximumSplats = Int.max
     public var pruneSteps: Set<Int> = [500, 750]
     public var pruneMinimumOpacity = 0.05, prunedFraction = 0.25
 

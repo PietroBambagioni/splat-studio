@@ -80,6 +80,26 @@ struct SmallRandom: RandomNumberGenerator {
         #expect(abs(camera.fx - 1163 * 979 / 1957) < 1e-3 && abs(camera.fy - 1156 * 546 / 1091) < 1e-3)
     }
 
+    /// With room for 3 more splats, the 3 with the largest gradients split and the others stay whole.
+    @Test func splitsStopAtTheLimit() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice()), splats = Splats(device, capacity: 40), spare = Splats(device, capacity: 40)
+        splats.count = 10
+        for i in 0..<10 {
+            splats[.position][3 * i] = Float(i)
+            splats[.rotation][4 * i] = 1
+            splats[.scale][3 * i + 1] = 1  // The halves move along y, so x still tells their parent.
+            splats.statistics.values[i] = Statistics(gradient: 0, absolute: Float(1 + (7 * i) % 10), views: 1, seen: 1)
+        }
+        var recipe = Recipe.quality, step = Recipe.Step()
+        recipe.maximumSplats = 13
+        step.density = .split
+        var control = DensityControl(recipe: recipe, extent: 1)
+        let (after, outcome) = try control.run(step, iteration: 80, splats, spare: spare)
+        #expect(outcome.parents == 3 && after.count == 13)
+        // The gradients of splats 1, 4 and 7 are 8, 9 and 10.
+        #expect((0..<after.count).map { Int(after.position($0).x) } == [0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9])
+    }
+
     @Test func reducingKeepsAFlatPhotoFlat() {
         let photo = Photo(width: 979, height: 546, pixels: Array(repeating: SIMD4(10, 100, 200, 255), count: 979 * 546)).reduced(by: 8)
         #expect(photo.width == 122 && photo.height == 68)

@@ -134,12 +134,19 @@ struct DensityControl {
     private func splitRows(_ splats: Splats, gated: Bool, _ outcome: inout Outcome) -> [Row] {
         var rows: [Row] = []
         rows.reserveCapacity(splats.count * 5 / 4)
-        let least = Float(recipe.splitMinimumOpacity), fade = Float(recipe.splitOpacity), threshold = Float(recipe.splitThreshold)
-        for i in 0..<splats.count {
-            let s = splats.statistics.values[i], opacity = Self.sigmoid(splats[.opacity][i])
+        let least = Float(recipe.splitMinimumOpacity), fade = Float(recipe.splitOpacity)
+        let scores = (0..<splats.count).map { i -> Float in
+            let s = splats.statistics.values[i]
             let gradient = s.views > 0 ? s.gradient / Float(s.views) : 0, absolute = s.views > 0 ? s.absolute / Float(s.views) : 0
             let agreement = min(1, max(0, (gradient + 1e-8) / (absolute + 1e-8)))
-            let splits = absolute * (0.8 + 25 * pow(1 - agreement, 15)) >= threshold
+            return absolute * (0.8 + 25 * pow(1 - agreement, 15))
+        }
+        var threshold = Float(recipe.splitThreshold)
+        let room = max(0, recipe.maximumSplats - splats.count), wanted = scores.filter { $0 >= threshold }
+        if wanted.count > room { threshold = room == 0 ? .infinity : wanted.sorted(by: >)[room - 1] }
+        for i in 0..<splats.count {
+            let opacity = Self.sigmoid(splats[.opacity][i])
+            let splits = scores[i] >= threshold
                 && (!gated || opacity * fade >= Float(recipe.pruneMinimumOpacity))
             if splits {
                 outcome.parents += 1
