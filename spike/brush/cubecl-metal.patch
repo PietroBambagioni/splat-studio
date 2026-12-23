@@ -1,0 +1,466 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-23 16:00:00
++++ b/Cargo.toml	2026-12-23 16:00:00
+@@ -46,48 +46,52 @@
+ name = "cubecl_metal"
+ path = "src/lib.rs"
+ 
+-[[test]]
+-name = "graph"
+-path = "tests/graph.rs"
+ 
+ [dependencies.bytemuck]
+ version = "1.16.1"
+ 
+ [dependencies.cubecl-common]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-common"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ default-features = false
+ 
+ [dependencies.cubecl-core]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-core"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ default-features = false
+ 
+ [dependencies.cubecl-cpp]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-cpp"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ features = ["metal"]
+ default-features = true
+ 
+ [dependencies.cubecl-environment]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-environment"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ default-features = false
+ 
+ [dependencies.cubecl-ir]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-ir"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ default-features = false
+ 
+ [dependencies.cubecl-monitoring]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-monitoring"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ features = ["io-accelerator"]
+ default-features = false
+ 
+ [dependencies.cubecl-server]
+ version = "0.12.0-pre.2"
+-path = "../cubecl-server"
++git = "https://github.com/ArthurBrussee/cubecl"
++branch = "brush/fixes-68fff47"
+ features = ["storage-bytes"]
+ default-features = false
+ 
+@@ -119,25 +123,6 @@
+ ]
+ default-features = false
+ 
+-[dev-dependencies.cubecl-core]
+-version = "0.12.0-pre.2"
+-path = "../cubecl-core"
+-features = ["export_tests"]
+-default-features = true
+-
+-[dev-dependencies.cubecl-std]
+-version = "0.12.0-pre.2"
+-path = "../cubecl-std"
+-features = ["export_tests"]
+-default-features = true
+-
+-[dev-dependencies.paste]
+-version = "1"
+-
+-[dev-dependencies.test-log]
+-version = "^0.2"
+-features = ["trace"]
+-default-features = false
+ 
+ [target.'cfg(target_vendor = "apple")'.dependencies]
+ block2 = "0.6"
+diff -ruN a/src/compute/driver.rs b/src/compute/driver.rs
+--- a/src/compute/driver.rs	2026-12-23 16:00:00
++++ b/src/compute/driver.rs	2026-12-23 16:00:00
+@@ -2,9 +2,10 @@
+ //! itself: Metal's device calls, and where a Metal stream keeps the state
+ //! they move in step with.
+ //!
+-//! Metal's buffers are shared with the host, so a host copy is the host's own
+-//! `memcpy` once the stream has drained, and the host memory it lands in needs
+-//! no pinning.
++//! Metal's buffers are shared with the host, so a large host copy is the host's
++//! own `memcpy` once the stream has drained, and the host memory it lands in
++//! needs no pinning. Smaller ones go through a staging buffer, in order with the
++//! stream's other work, so that the stream need not drain.
+ 
+ use crate::compute::capture::RecordedDispatch;
+ use crate::compute::context::MetalContext;
+@@ -55,10 +56,23 @@
+     }
+ 
+     fn fence(signal: QueueRef) -> MetalEvent {
+-        signal.get().flush()
++        signal.get().fence()
+     }
+ }
+ 
++/// Past this size a second copy of the data costs more than draining the stream.
++const MAX_STAGED: usize = 64 << 20;
++
++/// [`MetalStream::reject_while_recording`], for a copy.
++fn check_not_recording(stream: &MetalStream, operation: &str) -> Result<(), IoError> {
++    stream
++        .reject_while_recording(operation)
++        .map_err(|err| IoError::Unknown {
++            description: err.to_string(),
++            backtrace: cubecl_environment::backtrace::BackTrace::capture(),
++        })
++}
++
+ /// What a Metal dispatch binds: its buffers in order, then the launch's
+ /// metadata words after them.
+ #[derive(Default)]
+@@ -100,6 +114,13 @@
+         bytes: &mut Bytes,
+         stream: &MetalStream,
+     ) -> Result<(), IoError> {
++        if layout.pitch.is_none() && bytes.len() <= MAX_STAGED {
++            check_not_recording(stream, "read")?;
++            resource.host_ptr(layout, bytes.len())?; // Checks that the copy fits.
++            // SAFETY: the caller keeps `bytes` until it has waited for the fence it
++            // takes next, which is what makes the copy, or drops both.
++            return unsafe { stream.queue().download(resource, bytes.as_mut_ptr(), bytes.len()) };
++        }
+         stream.host_access("read")?;
+         let source = resource.host_ptr(layout, bytes.len())?;
+         let target = bytes.as_mut_ptr();
+@@ -131,6 +152,11 @@
+         data: &[u8],
+         stream: &MetalStream,
+     ) -> Result<(), IoError> {
++        if layout.pitch.is_none() && data.len() <= MAX_STAGED {
++            check_not_recording(stream, "write")?;
++            resource.host_ptr(layout, data.len())?; // Checks that the copy fits.
++            return stream.queue().upload(resource, data);
++        }
+         stream.host_access("write")?;
+         let target = resource.host_ptr(layout, data.len())?;
+         match layout.pitch {
+diff -ruN a/src/compute/stream.rs b/src/compute/stream.rs
+--- a/src/compute/stream.rs	2026-12-23 16:00:00
++++ b/src/compute/stream.rs	2026-12-23 16:00:00
+@@ -1,7 +1,7 @@
+ use crate::compute::capture::RecordedDispatch;
+ use crate::compute::driver::MetalBindings;
+ use crate::compute::pipelines::MetalCompiledKernel;
+-use crate::memory::MetalStorage;
++use crate::memory::{MetalResource, MetalStorage};
+ use cubecl_core::{
+     MemoryConfiguration,
+     server::{DeviceCaptures, Handle, IoError, LaunchError, ProfilingToken, ServerError},
+@@ -27,6 +27,7 @@
+     MTLSharedEvent, MTLSize,
+ };
+ use std::cell::{RefCell, RefMut};
++use std::collections::VecDeque;
+ use std::ptr::NonNull;
+ use std::sync::Arc;
+ 
+@@ -34,6 +35,13 @@
+ /// `setBytes`. Anything larger rides a buffer of its own.
+ const MAX_INLINE_INFO_BYTES: usize = 4096;
+ 
++/// Dispatches after which a batch is committed when the GPU has run everything
++/// committed before it. Waiting for a full batch would leave the GPU idle.
++const OPS_FOR_IDLE_GPU: usize = 4;
++
++/// Longest wait for the GPU before giving it up for lost.
++const WAIT_TIMEOUT_MS: u64 = 60_000;
++
+ /// The pass a batch's command buffer has open.
+ enum Pass {
+     Compute(Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>),
+@@ -231,6 +239,14 @@
+     }
+ }
+ 
++/// Copies into host memory, each from a staging buffer the GPU fills.
++#[derive(Default)]
++struct HostCopies(Vec<(Retained<ProtocolObject<dyn MTLBuffer>>, *mut u8, usize)>);
++
++// SAFETY: buffers are thread-safe, and the memory behind a pointer belongs to
++// whoever waits for the event that carries the copies (see `MetalQueue::fence`).
++unsafe impl Send for HostCopies {}
++
+ /// A stream's command queue: the batch it is filling, and what its committed
+ /// work signals.
+ pub struct MetalQueue {
+@@ -245,12 +261,14 @@
+     /// Device-specific batch flush thresholds.
+     max_ops_per_batch: usize,
+     max_mb_per_batch: usize,
+-    /// Ops submitted without a GPU wait, used for back-pressure.
++    /// Batches that may still be running, oldest first: the value each signals
++    /// and its ops. Used for back-pressure.
++    submitted: VecDeque<(u64, usize)>,
+     submitted_ops: usize,
+-    /// Max submitted ops before we wait on the GPU to drain.
++    /// Max submitted ops before we wait for the oldest batches.
+     max_submitted_ops: usize,
+-    /// Last committed command buffer, kept alive for back-pressure waits.
+-    last_command_buffer: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
++    /// Copies into host memory since the last [`fence`](Self::fence).
++    host_copies: HostCopies,
+     /// The profile windows open on this stream, and the command buffers they measure.
+     pub profile_windows: ProfileWindows,
+     /// The first GPU-time fault a completed command buffer reported, sticky
+@@ -335,6 +353,93 @@
+         Ok(())
+     }
+ 
++    /// Encode a copy of `data` into `target`, after everything encoded so far.
++    ///
++    /// The bytes wait in a buffer of their own, so the host waits for nothing:
++    /// work submitted earlier may still be using the memory behind `target`.
++    ///
++    /// # Errors
++    ///
++    /// The device's refusal of the staging buffer.
++    pub fn upload(&mut self, target: &MetalResource, data: &[u8]) -> Result<(), IoError> {
++        // Blits copy whole words; slices are padded to the device alignment.
++        let size = data.len().next_multiple_of(4);
++        let staging = self.staging_buffer(size)?;
++        let batch = self.batch();
++        // SAFETY: the staging buffer is fresh and holds `size` bytes, and the
++        // batch retains both buffers until the copy has run.
++        unsafe {
++            std::ptr::copy_nonoverlapping(
++                data.as_ptr(),
++                staging.contents().as_ptr() as *mut u8,
++                data.len(),
++            );
++            batch
++                .blit()
++                .copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
++                    &staging,
++                    0,
++                    target.buffer(),
++                    target.offset(),
++                    size,
++                );
++        }
++        batch.temporaries.push(staging);
++        self.encoded(1, size);
++        Ok(())
++    }
++
++    /// Encode a copy of the first `len` bytes of `source` for the host, after
++    /// everything encoded so far. Waiting for the next [`fence`](Self::fence)
++    /// is what puts them in `target`.
++    ///
++    /// # Safety
++    ///
++    /// `target` has room for `len` bytes and lives until that wait, or the
++    /// fence is dropped without waiting.
++    ///
++    /// # Errors
++    ///
++    /// The device's refusal of the staging buffer.
++    pub unsafe fn download(
++        &mut self,
++        source: &MetalResource,
++        target: *mut u8,
++        len: usize,
++    ) -> Result<(), IoError> {
++        // Blits copy whole words; slices are padded to the device alignment.
++        let size = len.next_multiple_of(4);
++        let staging = self.staging_buffer(size)?;
++        // SAFETY: both buffers hold `size` bytes, and the batch's command
++        // buffer retains them until the copy has run.
++        unsafe {
++            self.batch()
++                .blit()
++                .copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
++                    source.buffer(),
++                    source.offset(),
++                    &staging,
++                    0,
++                    size,
++                );
++        }
++        self.host_copies.0.push((staging, target, len));
++        self.encoded(1, size);
++        Ok(())
++    }
++
++    fn staging_buffer(
++        &self,
++        size: usize,
++    ) -> Result<Retained<ProtocolObject<dyn MTLBuffer>>, IoError> {
++        self.device()
++            .newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared)
++            .ok_or_else(|| IoError::Unknown {
++                description: format!("failed to allocate a {size} B staging buffer"),
++                backtrace: cubecl_environment::backtrace::BackTrace::capture(),
++            })
++    }
++
+     /// A buffer holding `info`, for metadata too large to hand the encoder
+     /// inline.
+     fn info_buffer(
+@@ -367,11 +472,17 @@
+ 
+         if self.batch_ops > self.max_ops_per_batch
+             || (self.batch_bytes >> 20) > self.max_mb_per_batch
++            || (self.batch_ops >= OPS_FOR_IDLE_GPU && self.idle())
+         {
+             self.flush();
+         }
+     }
+ 
++    /// Whether everything committed so far has run.
++    fn idle(&self) -> bool {
++        self.shared_event.signaledValue() >= self.event_counter
++    }
++
+     /// Commit the open batch — or an empty command buffer when none is open —
+     /// signalling an event once everything submitted so far has run.
+     pub fn flush(&mut self) -> MetalEvent {
+@@ -393,8 +504,6 @@
+             self.profile_windows.committed(&command_buffer);
+         }
+ 
+-        self.last_command_buffer = Some(command_buffer);
+-
+         self.batch_ops = 0;
+         self.batch_bytes = 0;
+ 
+@@ -403,6 +512,17 @@
+         MetalEvent::new(self.shared_event.clone(), signal_value, self.fault.clone())
+     }
+ 
++    /// [`flush`](Self::flush), with an event that also makes the host copies
++    /// encoded so far when it is waited for.
++    pub fn fence(&mut self) -> MetalEvent {
++        let mut event = self.flush();
++        if !self.host_copies.0.is_empty() {
++            let copies = std::mem::take(&mut self.host_copies);
++            event.copies = Some(Arc::new(Mutex::new(copies)));
++        }
++        event
++    }
++
+     /// Count `ops` dispatches touching `bytes` of memory toward the open
+     /// batch and commit it now, whatever the thresholds say.
+     pub fn submit(&mut self, ops: usize, bytes: usize) -> MetalEvent {
+@@ -432,19 +552,29 @@
+         event.wait_sync()
+     }
+ 
+-    /// Waits on a previously submitted command buffer if total queued ops
+-    /// exceed `max_submitted_ops`, then resets the counter. The memory is
+-    /// cleaned up by its reservations, not here.
++    /// Waits for the oldest submitted batches if the ops queued since exceed
++    /// `max_submitted_ops`: enough to bound the queue, without draining it and
++    /// leaving the GPU idle. The memory is cleaned up by its reservations, not
++    /// here.
+     fn regulate(&mut self, ops_in_batch: usize) {
++        if ops_in_batch == 0 {
++            return;
++        }
++        self.submitted.push_back((self.event_counter, ops_in_batch));
+         self.submitted_ops += ops_in_batch;
+ 
+-        if self.submitted_ops >= self.max_submitted_ops {
+-            if let Some(cmd_buf) = self.last_command_buffer.take() {
+-                (*cmd_buf).waitUntilCompleted();
+-                std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+-            }
+-            self.submitted_ops = 0;
++        let mut wait_for = None;
++        while self.submitted_ops >= self.max_submitted_ops {
++            let Some((value, ops)) = self.submitted.pop_front() else {
++                break;
++            };
++            self.submitted_ops -= ops;
++            wait_for = Some(value);
+         }
++        if let Some(value) = wait_for {
++            // A fault shows up in the waits that report one.
++            (*self.shared_event).waitUntilSignaledValue_timeoutMS(value, WAIT_TIMEOUT_MS);
++        }
+     }
+ }
+ 
+@@ -569,6 +699,8 @@
+ pub struct MetalEvent {
+     shared_event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+     pub value: u64,
++    /// Copies the first wait makes (see [`MetalQueue::fence`]).
++    copies: Option<Arc<Mutex<HostCopies>>>,
+     /// The stream's sticky fault slot, checked after every wait: a forced
+     /// event completes the wait, and this is what fails it.
+     fault: Arc<Mutex<Option<String>>>,
+@@ -586,6 +718,7 @@
+         Self {
+             shared_event,
+             value,
++            copies: None,
+             fault,
+         }
+     }
+@@ -605,8 +738,8 @@
+     /// to hear — a read reports it instead of returning garbage, a write
+     /// taints its destinations with it.
+     pub fn wait_sync(self) -> Result<(), ServerError> {
+-        let timeout_ms = 60_000;
+-        let result = (*self.shared_event).waitUntilSignaledValue_timeoutMS(self.value, timeout_ms);
++        let result =
++            (*self.shared_event).waitUntilSignaledValue_timeoutMS(self.value, WAIT_TIMEOUT_MS);
+         if !result {
+             return Err(ServerError::Generic {
+                 reason: "Metal event wait timed out".to_string(),
+@@ -620,6 +753,19 @@
+                 backtrace: cubecl_environment::backtrace::BackTrace::capture(),
+             });
+         }
++        if let Some(copies) = &self.copies {
++            for (staging, target, len) in copies.lock().0.drain(..) {
++                // SAFETY: the GPU has filled the staging buffer, and whoever
++                // waits here still holds the memory behind `target`.
++                unsafe {
++                    std::ptr::copy_nonoverlapping(
++                        staging.contents().as_ptr() as *const u8,
++                        target,
++                        len,
++                    );
++                }
++            }
++        }
+         Ok(())
+     }
+ 
+@@ -734,9 +880,10 @@
+                 event_counter: 0,
+                 max_ops_per_batch,
+                 max_mb_per_batch,
++                submitted: VecDeque::new(),
+                 submitted_ops: 0,
+                 max_submitted_ops,
+-                last_command_buffer: None,
++                host_copies: HostCopies::default(),
+                 profile_windows: ProfileWindows::default(),
+                 fault: Arc::new(Mutex::new(None)),
+             })),

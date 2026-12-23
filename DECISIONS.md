@@ -16,6 +16,53 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: Where Brush spends a training step, and a changed Brush that trains long videos in minutes
+**Status:** measured on `exp/m3-fast-training`; which trainer the app ships waits for Pietro, see `PENDING_DECISIONS.md`
+**Context:** Pietro asked for a training 1000× faster. On this Mac that is out of reach: 45 minutes would become 2.7 seconds, as long as it takes to decode the 985 photos of IMG_2065 once, and InstantGS, the fastest published method, needs 2 seconds for truck on an RTX 5090. The question became how much of a step, and how many steps, are needed for the quality of upstream's 30,000.
+**Where the time went.** GPU time by kernel, IMG_2065 at 1064×1892, 50 steps from a trained model of 2.13M splats: 56 ms, of which about 25 to update the 93% of the splats the view did not show (dense Adam, refine statistics), 12 in the backward rasterizer, 8 in the backward of the loss, 3.5 in the forward rasterizer. For about 7 ms more per step the GPU waited for the CPU.
+**Decision:** a patch to Brush `d43bd1e` in `spike/brush`, and recipes for short trainings on top of it (`train.py`). Its README says what a step no longer does and what the new options are. A full-size step from trained models, on a quiet machine: 59.6 → 19.0 ms with 2.13M splats, 106.3 → 32.4 ms with 4.52M.
+**Measured**, every 8th photo held out. The seconds go from the launch to the end without the scoring; in brackets the PSNR with the best factor per channel for each photo, the fair one when a trainer corrects the exposure:
+
+| | steps | PSNR | SSIM | splats | time |
+|---|---|---|---|---|---|
+| IMG_2065, upstream, refine 1000 | 30,000 | 25.51 (25.73) | 0.904 | 2.13M | 23-32 min |
+| changed Brush with upstream's arguments | 30,000 | 25.41 (25.71) | 0.903 | 2.15M | 465 s |
+| short | 8,000 | 25.36 (25.61) | 0.895 | 1.50M | 66 s |
+| standard, 4 runs with seed 42 and 1 with 43 | 13,000 | 26.07-26.13 (26.31-26.35) | 0.904 | 2.00M | 110-116 s |
+| standard without exposures | 13,000 | 25.92 (26.16) | 0.904 | 2.00M | 111 s |
+| long, 2 runs | 26,000 | 26.90, 26.94 (27.15) | 0.914 | 3.00M | 263 s |
+| IMG_2006, upstream | 30,000 | 36.90 | 0.969 | 0.39M | 17.7 min |
+| short | 8,000 | 36.02 (36.80) | 0.969 | 0.85M | 61 s |
+| standard, 2 runs | 13,000 | 36.42, 36.75 (37.14, 37.38) | 0.970 | 0.85M | 95 s |
+| long | 26,000 | 37.28 (37.74) | 0.971 | 0.84M | 193 s |
+| truck, upstream | 30,000 | 26.18-26.20 | 0.897 | 1.59M | 25-29 min |
+| changed Brush with the app's arguments | 30,000 | 26.14 | 0.898 | – | 739 s |
+| standard, without exposures and filled gaps | 13,000 | 25.78 | 0.900 | 1.64M | 260 s |
+| long, the same | 26,000 | 26.08 | 0.902 | 1.64M | 481 s |
+
+On IMG_2065, LPIPS (VGG, every other held-out photo) is 0.293 for upstream, 0.295 for standard and 0.274 for long. Opaque splats where the rays to the SfM points say there is air: 1.74% of the opaque ones for upstream, 1.17% for standard. Two standard runs differ by up to 5 dB on single photos of places that few others see. Snapshots every 1,000 steps, as the app wants them, cost less than the spread between runs. Peak memory on IMG_2065 is 9.6 GB for upstream, 11.6 for standard and 15.1 for long.
+**What the recipe is made of**, each measured alone, PSNR on held-out photos:
+- Images of at most 0.15 and then 0.6 megapixels for the first 8 steps of 13, then one full-size pixel in four on a grid that moves at random: no loss against full-size steps after the reduced ones (25.58 against 25.55 dB on IMG_2065), 27% less time.
+- Learning rates three times Brush's at the start, for positions and view-dependent colors throughout (+0.3 dB on IMG_2065). At the end they are still 1.5 times Brush's, and the result is the mean of the last 2 steps of 13: +0.13-0.15 dB on both truck and IMG_2065 over letting them decay to half.
+- SSIM weight 0.5 instead of 0.2: +0.14 dB on both.
+- At most 2M splats for 13,000 steps: without the limit 2.8M, slower and no better.
+- First splats also between the SfM points: +0.4 dB on IMG_2065 after 3,000 steps, +0.1-0.2 at the end on both videos, -0.15 on truck, where the gaps are sky and background. Off there.
+- The exposure of each photo from the colors of the SfM points (robust least squares on about 250,000 sights): +0.15-0.2 dB on IMG_2065, whose brightest photo has 5 times the exposure of the darkest. It takes 1 to 3 s.
+
+**Discarded with data**
+- *Raster tiles of 8 pixels* instead of 16: 6.7M splat-tile pairs per view against 2.1M, for 19% fewer pixel evaluations. Splats are large here, with a median radius of 18 px.
+- *Depth keys of 16 bits*: 4 sorting passes instead of 7, but splats closer than 0.05% in depth are drawn in random order.
+- *A second optimizer for the colors* (Kaczmarz, as in tomography): 24.29 dB where Adam with the right rates reaches 24.25.
+- *A momentum that waits for the next view*: 23.90 dB against 24.48. *A lower SH degree while images are reduced*: 24.93 against 25.55.
+- *A squared error in the loss*, weights 2 and 15: no better PSNR, more splats or a lower SSIM.
+- *From InstantGS*, on truck at 6,000 steps: its beta1 of 0.6 and its pruning by Adam's second moment do nothing or cost 0.2 dB here. Its split along the longest axis brings 0.2 dB on truck but nothing on IMG_2065 (25.86 against 25.88 dB, and slower).
+- *Pruning the trained model without retraining*: 30% fewer splats cost 0.6 dB.
+
+**The other experiment**, `exp/instantgs-metal`, ports InstantGS to a trainer of our own: better on truck and IMG_2006 in less time, the same on IMG_2065. The comparison is in `PENDING_DECISIONS.md`. Ablations on a copy of it, truck, 26.14 dB in 52 s as it is: with the loss of 3DGS 25.67 in 28 s, with Brush's split 25.88, without pruning 26.20, without splits on a grid 26.10. Its loss and its split are what matters. The exposures, which help here, cost it 0.3 dB on both videos.
+**Checked:** Brush's own tests and 26 new ones, 175 in all on the Metal runtime of the trainer: gradients against finite differences, deferred Adam against the dense one in double precision, images against references. `RealBrushSpikeCheck` passes on truck (within 0.1 dB of M0), and IMG_2065 with upstream's arguments is within the 0.25 dB that `PLAN.md` allows between runs. Not checked: Brush's own app and its C bindings, which we do not use.
+**Noticed in Brush, not touched:** in `get_tile_offsets`, if padding rows follow the last real tile, that tile's end is never written. Brush's image cache (6 GiB by default) does not hold all the photos of IMG_2065.
+**Sources:** [InstantGS](https://arxiv.org/abs/2612.29510) and [its code](https://github.com/jonggul2/InstantGS); [HiGS](https://arxiv.org/abs/2611.31918) (deferred updates); [DashGaussian](https://arxiv.org/abs/2503.18402) and [TurboGS](https://arxiv.org/abs/2606.15924) (resolution schedules, sampled pixels); [EDGS](https://arxiv.org/abs/2504.13204) and [The Role of Initialization](https://arxiv.org/abs/2603.20714) (first splats); [Robust Gaussian Splatting](https://arxiv.org/abs/2404.04211), [Park et al.](https://openaccess.thecvf.com/content_cvpr_2016/html/Park_Efficient_and_Robust_CVPR_2016_paper.html) and [Moulon et al.](https://hal-enpc.archives-ouvertes.fr/hal-00873517) (exposure from tracked points); [FastGS](https://arxiv.org/abs/2511.04283); [Grendel](https://arxiv.org/abs/2406.18533) (batches of views).
+
 ## 2026-12-22: The new SfM trains as well as the old one on IMG_2065
 **Status:** measured
 **Context:** poses and reprojection errors of the new pipeline (Metal SIFT, matching and verification, our COLMAP) match the old ones, but no splat had been trained on them.
