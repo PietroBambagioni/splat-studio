@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 
 let usage = """
 usage: igs DATASET OUTPUT [options]
-Trains on DATASET (images/ and sparse/0) and writes to OUTPUT, a new or empty folder:
+Trains on DATASET (images/ and sparse/0) and writes to OUTPUT, a folder without another training:
   export_<step>.ply   the splats at the last step, and before it with --export-every
-  renders/            the held-out photos as the splats show them
+  renders/            the held-out photos as the splats show them, with --save-renders
   report.json         times, memory and scores
 On a terminal it shows its progress. SIGTERM stops it; a file that it was writing is not left behind under its name.
   --standard          train for the filter of 3DGS, which Brush and other viewers use, instead of InstantGS's
@@ -17,6 +17,7 @@ On a terminal it shows its progress. SIGTERM stops it; a file that it was writin
   --export-every N    an export every N steps too
   --test-every N      hold out one photo in N (8); 0 holds out none
   --seed N            (42)
+  --save-renders
   --dssim X, --l2 X, --box-scale X, --box-outside X    see Recipe.swift
 """
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -48,8 +49,9 @@ guard arguments.count >= 2 else { fail(usage) }
     print("[igs] Loading dataset")
     let dataset = try Dataset(URL(filePath: arguments[0]), testEvery: testEvery)
     let output = URL(filePath: arguments[1]), renders = output.appending(path: "renders"), files = FileManager.default
+    let savesRenders = arguments.contains("--save-renders")
     if files.fileExists(atPath: output.path) {
-        guard try files.contentsOfDirectory(atPath: output.path).allSatisfy({ $0 == "train.log" || $0.hasPrefix(".") }) else { fail("\(output.path) is not empty") }
+        guard try !files.contentsOfDirectory(atPath: output.path).contains(where: { $0.hasPrefix("export_") || $0 == "report.json" }) else { fail("\(output.path) has a training already") }
     }
     try files.createDirectory(at: output, withIntermediateDirectories: true)
     print("\(dataset.training.count) photos to train on, \(dataset.test.count) held out, \(dataset.points.count) points, extent \(dataset.extent)")
@@ -65,12 +67,13 @@ guard arguments.count >= 2 else { fail(usage) }
     }
     try export(last)
     let total = elapsed()
-    try files.createDirectory(at: renders, withIntermediateDirectories: true)
+    if savesRenders { try files.createDirectory(at: renders, withIntermediateDirectories: true) }
     var psnr = 0.0, ssim = 0.0
     for camera in dataset.test {
         let photo = try trainer.render(camera), score = Score(photo, try dataset.photo(camera))
         psnr += score.psnr / Double(dataset.test.count)
         ssim += score.ssim / Double(dataset.test.count)
+        guard savesRenders else { continue }
         let data = photo.pixels.withUnsafeBytes { Data($0) }
         let image = CGImage(
             width: photo.width, height: photo.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * photo.width, space: CGColorSpace(name: CGColorSpace.sRGB)!,

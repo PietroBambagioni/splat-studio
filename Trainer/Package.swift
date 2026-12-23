@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "instantgs-metal",
+    name: "Trainer",
     platforms: [.macOS("26.0")],
     targets: [
-        // The kernels are compiled when the program starts, so that a change needs no build.
+        // The source of the kernels goes into the program, a single file in the app, and is compiled when it starts.
         .target(
-            name: "InstantGS", resources: [.copy("Kernels.metal")],
+            name: "InstantGS", resources: [.embedInCode("Kernels.metal")],
             swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
         .executableTarget(name: "igs", dependencies: ["InstantGS"]),
         .testTarget(name: "InstantGSTests", dependencies: ["InstantGS"], resources: [.copy("quality_truck.json")]),

@@ -48,7 +48,7 @@ final class Pipeline {
         let options = MTLCompileOptions()
         options.mathMode = .fast
         options.languageVersion = .version3_2
-        library = try device.makeLibrary(source: String(contentsOf: Bundle.module.url(forResource: "Kernels", withExtension: "metal")!, encoding: .utf8), options: options)
+        library = try device.makeLibrary(source: String(decoding: PackageResources.Kernels_metal, as: UTF8.self), options: options)
     }
 
     func state(_ name: String, tile: Int, statistics: Bool) throws -> any MTLComputePipelineState {
