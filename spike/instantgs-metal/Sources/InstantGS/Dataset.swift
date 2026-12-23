@@ -11,6 +11,8 @@ public struct Camera: Sendable {
     /// World to camera.
     public var rotation: simd_float3x3
     public var translation: SIMD3<Float>
+    /// How much brighter the photo is than the mean of all, for each channel.
+    public var gain = SIMD3<Float>(repeating: 1)
     public var centre: SIMD3<Float> { -(rotation.transpose * translation) }
 
     /// The same camera for a photo of another size: the datasets of 3DGS have photos smaller than their cameras say.
@@ -36,7 +38,8 @@ public struct Dataset: Sendable {
     public var extent: Float
 
     /// A COLMAP dataset with `images/` and `sparse/0`. Every `testEvery`th image in the order of the names is held out; 0 holds out none.
-    public init(_ folder: URL, testEvery: Int = 8) throws {
+    /// `gains`: the exposure of the photos, by name; 1 for those without.
+    public init(_ folder: URL, testEvery: Int = 8, gains: [String: SIMD3<Float>] = [:]) throws {
         let sparse = folder.appending(path: "sparse/0")
         let intrinsics = try Self.intrinsics(sparse.appending(path: "cameras.bin"))
         images = folder.appending(path: "images")
@@ -46,7 +49,9 @@ public struct Dataset: Sendable {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                 let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
             else { throw DatasetError.invalid("cannot read \(url.path)") }
-            return camera.resized(width, height)
+            var resized = camera.resized(width, height)
+            resized.gain = gains[camera.name] ?? resized.gain
+            return resized
         }
         guard cameras.count > 1 else { throw DatasetError.invalid("\(sparse.path) has \(cameras.count) images") }
         training = cameras.enumerated().filter { testEvery == 0 || $0.offset % testEvery != 0 }.map(\.element)

@@ -6,6 +6,7 @@ struct ViewData {
     var row0, row1, row2, centre: SIMD4<Float>
     var fx, fy, cx, cy, limitX, limitY: Float
     var padding = SIMD2<Float>()
+    var gain: SIMD4<Float>
 
     init(_ camera: Camera, width: Int, height: Int) {
         let r = camera.rotation, t = camera.translation
@@ -13,6 +14,7 @@ struct ViewData {
         row1 = SIMD4(r[0].y, r[1].y, r[2].y, t.y)
         row2 = SIMD4(r[0].z, r[1].z, r[2].z, t.z)
         centre = SIMD4(camera.centre, 1)
+        gain = SIMD4(camera.gain, 1)
         let sx = Float(width) / Float(camera.width), sy = Float(height) / Float(camera.height)
         (fx, fy, cx, cy) = (camera.fx * sx, camera.fy * sy, camera.cx * sx - 0.5, camera.cy * sy - 0.5)
         limitX = 1.3 * Float(width) / (2 * fx)
@@ -167,12 +169,14 @@ final class Renderer {
             encoder.setBytes(&starts, length: 4 * starts.count, index: 2)
             set(3)
             encoder.setBuffer(w.derivatives, offset: 0, index: 4)
+            setViews(6)
             encoder.dispatchThreads(pixels, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             _ = try use("lossGradient", [w.image, targets.photos])
             encoder.setBytes(&starts, length: 4 * starts.count, index: 2)
             set(3)
             encoder.setBuffer(w.derivatives, offset: 0, index: 4)
             encoder.setBuffer(w.loss, offset: 0, index: 5)
+            setViews(6)
             encoder.dispatchThreads(pixels, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
 
             _ = try use("clearGradients", [w.gradients, counters])
