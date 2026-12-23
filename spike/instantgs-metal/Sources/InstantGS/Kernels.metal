@@ -16,10 +16,11 @@ constant uint GRADIENTS = 12;  // mean x y, conic a b c, color r g b, opacity, a
 constant uint MAX_TILE = 8192;
 constant uint LOCAL_BITS = 13;
 constant uint NONE = 0xffffffffu;
-constant float NEAR = 0.2f;
 // The filter of the original 3DGS, which viewers expect, or that of Mip-Splatting, which takes opacity from small splats.
 constant bool STANDARD [[function_constant(3)]];
 constant float FILTER_VARIANCE = STANDARD ? 0.3f : 0.1f;
+// Nearer splats are not drawn. Brush draws them from 0.01: what training does not see there becomes a haze over the photo.
+constant float NEAR = STANDARD ? 0.01f : 0.2f;
 constant float MAX_ALPHA = 255.0f / 256;
 constant float STOP_TRANSMITTANCE = 1.0f / 8192;
 constant float CLEAR_PATH = 0.9f;

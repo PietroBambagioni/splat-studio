@@ -38,6 +38,21 @@ struct SmallRandom: RandomNumberGenerator {
     }
 }
 
+@Suite struct LongerRecipeTests {
+    @Test func aLongerPlanHasTheSameEventsAndMoreViews() {
+        let short = Recipe.quality.plan, long = Recipe.quality.stretched(by: 3).plan
+        #expect(long.count == 3 * (short.count - 1) + 1)
+        for i in 1..<short.count - 1 {
+            let a = short[i], b = long[3 * i]
+            #expect(a.density == b.density && a.fadesOpacity == b.fadesOpacity && a.prunes == b.prunes && a.startsAverage == b.startsAverage, "step \(i)")
+            #expect(a.views == b.views && a.reduction == b.reduction && a.degree == b.degree && a.collectsDetail == b.collectsDetail && a.collectsGradients == b.collectsGradients, "step \(i)")
+        }
+        #expect(long.filter(\.changesModel).count == short.filter(\.changesModel).count && long.filter(\.collectsDetail).count == short.filter(\.collectsDetail).count)
+        let views = { (plan: [Recipe.Step]) in plan[1..<plan.count - 1].reduce(0) { $0 + $1.views } }
+        #expect(abs(views(long) - 3 * views(short)) < 32)
+    }
+}
+
 @Suite struct GeometryTests {
     @Test func neighboursAreTheNearestThree() {
         var random = SmallRandom(state: 1)
@@ -224,6 +239,15 @@ struct SmallRandom: RandomNumberGenerator {
             } }
             #expect(worst < 0.006, "view \(v)")  // One splat at the threshold of 1/256 may be on either side.
         }
+    }
+
+    /// A splat at 0.1 from the first camera: viewers draw it, so training for them must see it.
+    @Test(arguments: [false, true]) func splatsNearTheCameraAreDrawnForViewers(standard: Bool) throws {
+        let scene = try Scene(splatCount: 1, standard: standard)
+        for (k, v) in [Float(-0.1), 0.05, -3.9].enumerated() { scene.splats[.position][k] = v; scene.splats[.scale][k] = -3 }
+        _ = try scene.run(scene.uniforms, targets: nil)
+        let transmittance = scene.image[(Self.height / 2 - 2) * Self.width + Self.width / 2 + 1].w
+        #expect(standard ? transmittance < 0.95 : transmittance == 1)
     }
 
     private func color(_ splats: Splats, _ i: Int, _ d: SIMD3<Float>) -> SIMD3<Double> {

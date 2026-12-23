@@ -4,7 +4,7 @@ import ImageIO
 import InstantGS
 import UniformTypeIdentifiers
 
-// Usage: igs DATASET OUTPUT [--standard] [--seed N] [--box-scale X] [--dssim X] [--l2 X] [--max-splats N] [--fast] [--test-every N]
+// Usage: igs DATASET OUTPUT [--standard] [--seed N] [--box-scale X] [--dssim X] [--l2 X] [--max-splats N] [--longer N] [--fast] [--test-every N]
 // Trains on DATASET (images/ and sparse/0) and writes OUTPUT/final.ply, OUTPUT/renders/ with the held-out views, and OUTPUT/report.json.
 let arguments = Array(CommandLine.arguments.dropFirst())
 func value(_ name: String) -> String? { arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } }
@@ -22,6 +22,7 @@ if let v = value("--box-scale") { recipe.boxScale = Double(v)! }
 if let v = value("--max-splats") { recipe.maximumSplats = Int(v)! }
 if let v = value("--dssim") { recipe.dssim = Double(v)! }
 if let v = value("--l2") { recipe.l2 = Double(v)! }
+if let v = value("--longer") { recipe = recipe.stretched(by: Int(v)!) }
 let dataset = try Dataset(URL(filePath: arguments[0]), testEvery: value("--test-every").map { Int($0)! } ?? 8)
 print("\(dataset.training.count) photos to train on, \(dataset.test.count) held out, \(dataset.points.count) points, extent \(dataset.extent)")
 let trainer = try Trainer(dataset: dataset, recipe: recipe, seed: value("--seed").map { UInt64($0)! } ?? 42)
