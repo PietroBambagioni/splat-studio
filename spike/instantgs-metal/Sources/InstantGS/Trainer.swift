@@ -261,7 +261,7 @@ public final class Trainer {
         drawBatches(seed: seed)
         try loadPhotos()
         let order = Splats.mortonOrder({ dataset.points[$0] }, count: dataset.points.count)
-        splats.start(points: order.map { dataset.points[Int($0)] }, colors: order.map { dataset.colors[Int($0)] })
+        splats.start(points: order.map { dataset.points[Int($0)] }, colors: order.map { dataset.colors[Int($0)] }, outside: recipe.boxOutside)
         report.loading = seconds(since: start)
     }
 
@@ -371,12 +371,15 @@ public final class Trainer {
             pipeline, splats: max(now.room, inView * views * 5 / 4), slots: buffers.slots, pairs: max(now.pairCapacity, pairs * 5 / 4), pixels: buffers.pixels, tiles: buffers.tiles))
     }
 
-    /// Runs all the steps. `lastStep` stops earlier, for tests.
-    public func train(lastStep: Int? = nil) throws {
-        let start = ContinuousClock.now, last = min(lastStep ?? .max, recipe.iterations - 1)
+    /// The number of the last step.
+    public var lastStep: Int { recipe.iterations - 1 }
+
+    /// Runs all the steps. `progress` hears of each one that is done; `snapshot` runs every `snapshotEvery` steps, when it may export the splats.
+    public func train(snapshotEvery: Int? = nil, snapshot: (Int) throws -> Void = { _ in }, progress: (Int) -> Void = { _ in }) throws {
+        let start = ContinuousClock.now, last = lastStep
         var control = DensityControl(recipe: recipe, extent: dataset.extent), averages: (any MTLBuffer)?
         let counters = try (0..<Pipeline.framesInFlight).map { _ in try pipeline.buffer(4 * Pipeline.counterWords) }
-        typealias Sent = (commands: any MTLCommandBuffer, counters: any MTLBuffer, views: Int, full: Int?)
+        typealias Sent = (commands: any MTLCommandBuffer, counters: any MTLBuffer, step: Int, views: Int, full: Int?)
         var pending: [Sent] = [], fullSteps = 0
         func finish(_ item: Sent) throws {
             let wait = ContinuousClock.now
@@ -393,6 +396,7 @@ public final class Trainer {
             inView = max(inView, Int(words[0]) * 11 / 10 / item.views)
             pairs = max(pairs, Int(words[1]) * 11 / 10)
             if let full = item.full { stream?.finished(full) }
+            progress(item.step)
         }
         for iteration in 1...last {
             let step = plan[iteration], batch = batches[iteration], level = levels[step.reduction]
@@ -419,9 +423,10 @@ public final class Trainer {
                 commands, splats, views, uniforms(iteration, step, width: width, height: height), counters: used, targets: targets,
                 averages: averages, keep: Float(recipe.averageKeep), statistics: step.collectsGradients)
             commands.commit()
-            pending.append((commands, used, batch.count, full))
+            pending.append((commands, used, iteration, batch.count, full))
             report.views += batch.count
-            if step.changesModel || step.startsAverage || iteration % 200 == 0 {
+            let exports = iteration < last && snapshotEvery.map { iteration % $0 == 0 } ?? false
+            if step.changesModel || step.startsAverage || exports || iteration % 200 == 0 {
                 while !pending.isEmpty { try finish(pending.removeFirst()) }
                 let clock = ContinuousClock.now
                 if step.changesModel {
@@ -438,6 +443,7 @@ public final class Trainer {
                     averages = buffer
                 }
                 report.density += seconds(since: clock)
+                if exports { try snapshot(iteration) }
             }
         }
         while !pending.isEmpty { try finish(pending.removeFirst()) }

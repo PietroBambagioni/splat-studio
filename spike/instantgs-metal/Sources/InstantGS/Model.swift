@@ -45,14 +45,20 @@ final class Splats: @unchecked Sendable {
     func position(_ i: Int) -> SIMD3<Float> { let p = self[.position]; return SIMD3(p[3 * i], p[3 * i + 1], p[3 * i + 2]) }
 
     /// One splat for each point, plus a thin 16x16 grid on each side of the box around them, for what has no points.
-    func start(points: [SIMD3<Float>], colors: [SIMD3<Float>]) {
+    /// `outside`: the share of the points on each side of each axis that the box leaves out.
+    func start(points: [SIMD3<Float>], colors: [SIMD3<Float>], outside: Double = 0) {
         let distances = meanSquaredNeighbourDistance(points)
         count = points.count
         for i in points.indices {
             let scale = log(max(distances[i], 1e-7).squareRoot())
             set(i, points[i], scale, (colors[i] - 0.5) / 0.28209479177387814, opacity: 0.2)
         }
-        let low = points.reduce(points[0], simd_min), high = points.reduce(points[0], simd_max), size = high - low
+        var low = SIMD3<Float>(), high = low
+        for k in 0..<3 {
+            let sorted = points.map { $0[k] }.sorted(), left = Int(Double(sorted.count - 1) * outside)
+            (low[k], high[k]) = (sorted[left], sorted[sorted.count - 1 - left])
+        }
+        let size = high - low
         let step = (size.x + size.y + size.z) / 3 / 16
         for axis in 0..<3 { for side in 0..<2 { for cell in 0..<256 {
             let a = axis == 0 ? 1 : 0, b = axis == 2 ? 1 : 2
@@ -134,6 +140,6 @@ final class Splats: @unchecked Sendable {
             }
         }
         rows.withUnsafeBytes { data.append(contentsOf: $0) }
-        try data.write(to: url)
+        try data.write(to: url, options: .atomic)
     }
 }

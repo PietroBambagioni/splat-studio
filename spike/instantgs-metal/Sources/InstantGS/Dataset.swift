@@ -52,8 +52,17 @@ public struct Dataset: Sendable {
         training = cameras.enumerated().filter { testEvery == 0 || $0.offset % testEvery != 0 }.map(\.element)
         test = cameras.enumerated().filter { testEvery != 0 && $0.offset % testEvery == 0 }.map(\.element)
         (points, colors) = try Self.points(sparse.appending(path: "points3D.bin"))
-        let mean = training.reduce(SIMD3<Float>()) { $0 + $1.centre } / Float(training.count)
-        extent = 1.1 * training.map { simd_distance($0.centre, mean) }.max()!
+        extent = Self.extent(training.map(\.centre))
+    }
+
+    /// The size of the scene as in 3DGS, 1.1 times the largest distance of a camera from their mean, but without the cameras that the
+    /// SfM has put far from all others: three of them made IMG_2006 ten times larger, and its splats ten times too fast.
+    static func extent(_ centres: [SIMD3<Float>]) -> Float {
+        func median(_ values: [Float]) -> Float { values.sorted()[values.count / 2] }
+        let middle = SIMD3(median(centres.map(\.x)), median(centres.map(\.y)), median(centres.map(\.z)))
+        let distances = centres.map { simd_distance($0, middle) }, limit = 5 * median(distances)
+        let near = zip(centres, distances).filter { $1 <= limit }.map(\.0), mean = near.reduce(SIMD3<Float>(), +) / Float(near.count)
+        return 1.1 * near.map { simd_distance($0, mean) }.max()!
     }
 
     public enum DatasetError: Error { case invalid(String) }

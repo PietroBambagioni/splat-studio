@@ -53,6 +53,29 @@ struct SmallRandom: RandomNumberGenerator {
     }
 }
 
+@Suite struct ScoreTests {
+    /// Against windows summed one by one, on an image with more rows than a strip.
+    @Test func ssimIsThatOfTheWholeWindow() {
+        var random = SmallRandom(state: 4)
+        let w = 23, h = 70, x = (0..<w * h).map { _ in SIMD4<UInt8>.random(in: 0...255, using: &random) }
+        let y = x.map { v in SIMD4<UInt8>(v.x / 4 * 3 + .random(in: 0...60, using: &random), v.y / 2, v.z / 4 * 3 + 60, 255) }
+        let raw = (-5...5).map { exp(-Double($0 * $0) / 4.5) }, taps = raw.map { $0 / raw.reduce(0, +) }
+        var total = 0.0, error = 0.0
+        for c in 0..<3 { for j in 0..<h { for i in 0..<w {
+            var a = 0.0, b = 0.0, aa = 0.0, bb = 0.0, ab = 0.0
+            for v in -5...5 { for u in -5...5 where i + u >= 0 && i + u < w && j + v >= 0 && j + v < h {
+                let t = taps[u + 5] * taps[v + 5], p = Double(x[(j + v) * w + i + u][c]) / 255, q = Double(y[(j + v) * w + i + u][c]) / 255
+                a += t * p; b += t * q; aa += t * p * p; bb += t * q * q; ab += t * p * q
+            } }
+            total += (2 * a * b + 1e-4) * (2 * (ab - a * b) + 9e-4) / ((a * a + b * b + 1e-4) * (aa - a * a + bb - b * b + 9e-4))
+            let d = Double(x[j * w + i][c]) / 255 - Double(y[j * w + i][c]) / 255
+            error += d * d
+        } } }
+        let score = Score(Photo(width: w, height: h, pixels: x), Photo(width: w, height: h, pixels: y)), values = Double(3 * w * h)
+        #expect(abs(score.ssim - total / values) < 1e-4 && abs(score.psnr + 10 * log10(error / values)) < 1e-3)
+    }
+}
+
 @Suite struct PhotoStreamTests {
     /// Photos of 1 to 4 pixels that say which one they are, in more steps than the stream keeps.
     private func photo(_ i: Int) -> Photo { Photo(width: i + 1, height: 1, pixels: Array(repeating: SIMD4(UInt8(i), 0, 0, 255), count: i + 1)) }
@@ -133,6 +156,12 @@ struct SmallRandom: RandomNumberGenerator {
         #expect(outcome.parents == 3 && after.count == 13)
         // The gradients of splats 1, 4 and 7 are 8, 9 and 10.
         #expect((0..<after.count).map { Int(after.position($0).x) } == [0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9])
+    }
+
+    @Test func aCameraFarFromTheOthersDoesNotMakeTheSceneLarger() {
+        let ring = (0..<40).map { i in SIMD3<Float>(cos(Float(i) * .pi / 20), 0.1, sin(Float(i) * .pi / 20)) }
+        #expect(abs(Dataset.extent(ring) - 1.1) < 1e-3)
+        #expect(abs(Dataset.extent(ring + [SIMD3(0, 0, 85), SIMD3(40, 0, 60)]) - 1.1) < 1e-3)
     }
 
     @Test func reducingKeepsAFlatPhotoFlat() {

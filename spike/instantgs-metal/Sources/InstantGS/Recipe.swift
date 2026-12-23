@@ -27,6 +27,8 @@ public struct Recipe: Sendable {
     public var splitInterval = 40, splitThreshold = 0.0005 * 1.5
     public var splitShrink = 0.45, splitOffset = 1.0, splitOpacity = 0.8, splitMinimumOpacity = 0.005
     public var structureInterval = 200, structureOpacity = 1.0, structureScalePower = 1.0
+    /// The share of the points on each side that the first box of splats leaves out. InstantGS: 0.
+    public var boxOutside = 0.0
     /// Splits stop here; not in InstantGS, which has no limit and passes 4 million on a long video.
     public var maximumSplats = Int.max
     public var pruneSteps: Set<Int> = [500, 750]
@@ -78,6 +80,16 @@ public struct Recipe: Sendable {
         r.dssim = 1
         r.l2 = 15
         r.boxScale = 0.7
+        return r
+    }
+
+    /// Ours, for Brush, SuperSplat and other viewers, chosen on two phone videos and truck (see `DECISIONS.md`).
+    public static var viewers: Recipe {
+        var r = qualityTanksAndTemples
+        r.standardFilter = true
+        r.boxScale = 1
+        r.boxOutside = 0.005
+        r.maximumSplats = 3_000_000
         return r
     }
 
