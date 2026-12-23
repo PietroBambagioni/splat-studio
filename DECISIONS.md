@@ -16,6 +16,15 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: Spike: the training recipe of InstantGS on Metal, as a trainer of our own
+**Status:** approved by Pietro as an experiment in `spike/`; no training has run yet
+**Context:** InstantGS (arXiv 2612.29510, Apache-2.0, CUDA only) reports 26.30 dB on truck with 1,600 steps and 8,600 views, where 3DGS has 25.44 with 30,000. `PLAN.md` excludes a trainer of our own from the product, and this does not change it: the spike says whether the recipe is worth more.
+**Decision:** a small trainer in Swift and Metal in `spike/instantgs-metal`, with the Quality preset. Density control runs on the CPU, on the memory it shares with the GPU: 36 events in a training. The CUDA kernels make threadgroups wait for each other (tile splits, onesweep sort), which Metal does not guarantee to work: here binning is count, prefix sum, scatter and a sort per tile. Moments stay in 32 bits: the 8-bit formats of the paper save memory traffic, not steps.
+**Verified:** the plan of all the steps is the one that InstantGS's own code compiles; the image is that of a simple renderer in double precision; the gradients agree with differences of the loss within 0.1%, with nothing cut at 1/256 and large splats, because InstantGS leaves the cut and the filter's opacity out of its gradients and so do we. With the cut and small splats the gradients of scale and rotation differ by more than 4%.
+**Alternatives:** changing msplat, as first proposed to Pietro: its step is one view with Adam fused into the projection, and the recipe needs 8 views in a step, shared second moments and other statistics, so little would have stayed. Taken from others: sorting in tiles from msplat, one thread for 2x2 pixels from the raster lab of `exp/m3-fast-training`.
+**Comparison planned:** with the changed Brush of `exp/m3-fast-training`, whose best runs today are truck 25.51 dB in 196 s and IMG_2065 25.55 dB in 144 s. It goes on only if truck reaches 25.7 dB in less than 5 minutes.
+**Sources:** https://arxiv.org/abs/2612.29510, https://github.com/jonggul2/InstantGS (3badeb6), https://github.com/rayanht/msplat (1.1.4), Metal Shading Language Specification (2026-06-04) on forward progress and coherence.
+
 ## 2026-12-22: The new SfM trains as well as the old one on IMG_2065
 **Status:** measured
 **Context:** poses and reprojection errors of the new pipeline (Metal SIFT, matching and verification, our COLMAP) match the old ones, but no splat had been trained on them.

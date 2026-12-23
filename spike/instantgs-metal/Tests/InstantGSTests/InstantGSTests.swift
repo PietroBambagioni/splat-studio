@@ -1,0 +1,259 @@
+import Foundation
+import Metal
+import Testing
+import simd
+@testable import InstantGS
+
+struct SmallRandom: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; return state ^ (state >> 31) }
+}
+
+@Suite struct RecipeTests {
+    struct Golden: Decodable { var events: [String: [JSONNumber]]; var plan: [[Int]]; var settings: [[JSONNumber]] }
+    enum JSONNumber: Decodable {
+        case value(Double)
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if let b = try? c.decode(Bool.self) { self = .value(b ? 1 : 0) } else { self = .value(try c.decode(Double.self)) }
+        }
+        var double: Double { if case .value(let v) = self { v } else { 0 } }
+    }
+
+    /// The plan that InstantGS's own code compiles for the Quality preset on truck.
+    @Test func planIsInstantGSs() throws {
+        let golden = try JSONDecoder().decode(Golden.self, from: Data(contentsOf: #require(Bundle.module.url(forResource: "quality_truck", withExtension: "json"))))
+        let plan = Recipe.qualityTanksAndTemples.plan
+        #expect(plan.count == golden.plan.count)
+        for i in 1..<plan.count - 1 {
+            let step = plan[i], settings = golden.settings[i].map(\.double), event = golden.events[String(i)]?.map(\.double)
+            #expect([step.views, step.reduction] == golden.plan[i], "step \(i)")
+            #expect(step.collectsDetail == (settings[1] == 1) && step.collectsGradients == (settings[2] == 1), "step \(i)")
+            #expect(step.entropy == settings[3] && Double(step.degree) == settings[5], "step \(i)")
+            #expect(abs(step.scalePenalty - settings[6]) < 1e-12, "step \(i)")
+            let density: Double = step.density == .structure ? 2 : step.density == .split ? (step.prunes ? 4 : 3) : 0
+            #expect(density == event?[0] ?? 0 && step.fadesOpacity == ((event?[1] ?? 0) != 0) && step.prunes == ((event?[2] ?? 0) == 1), "step \(i)")
+            #expect(step.startsAverage == ((event?[3] ?? 0) != 0), "step \(i)")
+        }
+    }
+}
+
+@Suite struct GeometryTests {
+    @Test func neighboursAreTheNearestThree() {
+        var random = SmallRandom(state: 1)
+        let points = (0..<700).map { _ in SIMD3<Float>.random(in: -1...1, using: &random) }
+        let found = meanSquaredNeighbourDistance(points)
+        for i in points.indices {
+            let nearest = points.indices.filter { $0 != i }.map { simd_distance_squared(points[$0], points[i]) }.sorted().prefix(3)
+            #expect(abs(found[i] - nearest.reduce(0, +) / 3) < 1e-6)
+        }
+    }
+
+    @Test func detailFollowsTheWavelength() {
+        func detail(_ wavelength: Float) -> Float {
+            let pixels = (0..<96 * 128).map { i -> SIMD4<UInt8> in
+                let v = UInt8(127.5 + 100 * sin(2 * .pi * Float(i % 128) / wavelength))
+                return SIMD4(v, v, v, 255)
+            }
+            let map = StructureTensor.detail(of: Photo(width: 128, height: 96, pixels: pixels))
+            return map[48 * 128 + 64]
+        }
+        #expect(detail(4) > detail(8) && detail(8) > detail(24))
+        #expect(detail(4) <= 1.01 && detail(24) > 0.2)
+    }
+
+    @Test func childrenFillTheirParent() {
+        var cells: [SIMD3<Int32>] = []
+        DensityControl.forEachChild(SIMD3(3, 2, 1), keep: (1 << 27) - 1) { cells.append($0) }
+        #expect(cells.count == 6)
+        cells = []
+        // Two children along x are in the first and the last third: the middle part has none.
+        DensityControl.forEachChild(SIMD3(2, 1, 1), keep: 1 << (9 * 2 + 3 + 1)) { cells.append($0) }
+        #expect(cells == [SIMD3(1, 0, 0)])
+    }
+
+    @Test func reducingKeepsAFlatPhotoFlat() {
+        let photo = Photo(width: 979, height: 546, pixels: Array(repeating: SIMD4(10, 100, 200, 255), count: 979 * 546)).reduced(by: 8)
+        #expect(photo.width == 122 && photo.height == 68)
+        #expect(photo.pixels.allSatisfy { $0.x == 10 && $0.y == 100 && $0.z == 200 })
+    }
+}
+
+/// These need the GPU, for well under a second.
+@Suite(.serialized) struct GPUTests {
+    static let width = 72, height = 56
+
+    struct Scene {
+        var pipeline: Pipeline, splats: Splats, renderer: Renderer, cameras: [Camera], targets: Targets, photos: [[SIMD4<UInt8>]]
+        init(splatCount: Int = 60, width: Int = GPUTests.width, spread: ClosedRange<Float> = -2.2 ... -1.2, minimumAlpha: Float = 1.0 / 256) throws {
+            var random = SmallRandom(state: 7)
+            let height = GPUTests.height
+            pipeline = try Pipeline(minimumAlpha: minimumAlpha)
+            splats = Splats(pipeline.device, capacity: splatCount)
+            splats.count = splatCount
+            for i in 0..<splatCount {
+                for k in 0..<3 {
+                    splats[.position][3 * i + k] = .random(in: -1.2...1.2, using: &random)
+                    splats[.scale][3 * i + k] = .random(in: spread, using: &random)
+                    splats[.base][3 * i + k] = .random(in: -0.5...1.5, using: &random)
+                }
+                for k in 0..<4 { splats[.rotation][4 * i + k] = .random(in: -1...1, using: &random) }
+                for k in 0..<45 { splats[.rest][45 * i + k] = .random(in: -0.15...0.15, using: &random) }
+                splats[.opacity][i] = .random(in: -2...1, using: &random)
+            }
+            cameras = [Float(0), 0.7].map { angle in
+                let r = simd_float3x3(simd_quatf(angle: angle, axis: simd_normalize(SIMD3(0.2, 1, 0.1))))
+                return Camera(name: "", width: width, height: height, fx: 70, fy: 74, cx: Float(width) / 2 + 1.5, cy: Float(height) / 2 - 2, rotation: r, translation: SIMD3(0.1, -0.05, 4))
+            }
+            photos = cameras.map { _ in (0..<width * height).map { _ in SIMD4(.random(in: 0...255, using: &random), .random(in: 0...255, using: &random), .random(in: 0...255, using: &random), 255) } }
+            let buffer = try pipeline.buffer(4 * 2 * width * height)
+            for (i, photo) in photos.enumerated() { photo.withUnsafeBytes { (buffer.contents() + 4 * i * width * height).copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+            targets = Targets(photos: buffer, starts: [0, UInt32(width * height)])
+            renderer = Renderer(pipeline, try Workspace(pipeline, splats: 2 * splatCount, pairs: 1 << 20, pixels: 2 * width * height, tiles: 4096))
+        }
+        var views: [ViewData] { cameras.map { ViewData($0, width: $0.width, height: $0.height) } }
+        var uniforms: Uniforms {
+            var u = Uniforms()
+            (u.width, u.height, u.degree, u.dssim, u.l2, u.step) = (UInt32(cameras[0].width), UInt32(cameras[0].height), 3, 0.6, 5, 1)
+            return u
+        }
+        func run(_ u: Uniforms, targets: Targets?, statistics: Bool = false) throws -> UnsafeMutablePointer<UInt32> {
+            let commands = pipeline.queue.makeCommandBuffer()!, counters = try pipeline.buffer(4 * Pipeline.counterWords)
+            try renderer.encode(commands, splats, views, u, counters: counters, targets: targets, statistics: statistics)
+            commands.commit()
+            commands.waitUntilCompleted()
+            #expect(commands.error == nil)
+            let words = counters.contents().bindMemory(to: UInt32.self, capacity: Pipeline.counterWords)
+            #expect(words[7] == 0 && words[3] == 0)
+            return words
+        }
+        var image: [SIMD4<Float>] {
+            let n = 2 * cameras[0].width * cameras[0].height
+            return Array(UnsafeBufferPointer(start: renderer.workspace.image.contents().bindMemory(to: SIMD4<Float>.self, capacity: n), count: n))
+        }
+
+        /// The loss as InstantGS defines it, in double precision.
+        func loss(_ u: Uniforms) throws -> Double {
+            _ = try run(u, targets: nil)
+            let image = image, w = cameras[0].width, h = cameras[0].height, taps = [0.307801329123, 0.384397341753, 0.307801329123]
+            var total = 0.0
+            for v in 0..<2 { for c in 0..<3 {
+                func x(_ i: Int, _ j: Int) -> Double { Double(image[v * w * h + j * w + i][c]) }
+                func y(_ i: Int, _ j: Int) -> Double { Double(photos[v][j * w + i][c]) / 255 }
+                var sum = 0.0
+                for j in 0..<h { for i in 0..<w {
+                    var mx = 0.0, my = 0.0, xx = 0.0, yy = 0.0, xy = 0.0
+                    for b in -1...1 { for a in -1...1 where i + a >= 0 && i + a < w && j + b >= 0 && j + b < h {
+                        let t = taps[a + 1] * taps[b + 1], p = x(i + a, j + b), q = y(i + a, j + b)
+                        mx += t * p; my += t * q; xx += t * p * p; yy += t * q * q; xy += t * p * q
+                    } }
+                    let ssim = (2 * mx * my + 1e-4) * (2 * (xy - mx * my) + 9e-4) / ((mx * mx + my * my + 1e-4) * (xx - mx * mx + yy - my * my + 9e-4))
+                    let d = x(i, j) - y(i, j)
+                    sum += Double(1 - u.dssim) * abs(d) + Double(u.dssim) * (1 - ssim) + Double(u.l2) * d * d
+                } }
+                total += sum / Double(3 * w * h)
+            } }
+            return total
+        }
+    }
+
+    /// Against a renderer that sorts all the splats and visits all the pixels.
+    @Test(arguments: [72, 420]) func imageIsThatOfASimpleRenderer(width: Int) throws {
+        let scene = try Scene(splatCount: 300, width: width, spread: -4.5 ... -1.5), h = Self.height
+        _ = try scene.run(scene.uniforms, targets: nil)
+        let image = scene.image, splats = scene.splats
+        for (v, camera) in scene.cameras.enumerated() {
+            struct Flat { var mean: SIMD2<Double>, a, b, c, opacity, depth: Double; var color: SIMD3<Double> }
+            var flats: [Flat] = []
+            for i in 0..<splats.count {
+                let p = splats.position(i), q = (0..<4).map { splats[.rotation][4 * i + $0] }
+                let r = simd_float3x3(simd_quatf(ix: q[1], iy: q[2], iz: q[3], r: q[0]).normalized), at = camera.rotation * p + camera.translation
+                var m = camera.rotation * r
+                for k in 0..<3 { m[k] *= exp(splats[.scale][3 * i + k]) }
+                let limit = SIMD2(1.3 * Float(camera.width) / (2 * camera.fx), 1.3 * Float(h) / (2 * camera.fy)), ratio = simd_clamp(SIMD2(at.x, at.y) / at.z, -limit, limit)
+                var c = SIMD3<Double>()
+                for k in 0..<3 {
+                    let x = Double(camera.fx / at.z * (m[k].x - ratio.x * m[k].z)), y = Double(camera.fy / at.z * (m[k].y - ratio.y * m[k].z))
+                    c += SIMD3(x * x, x * y, y * y)
+                }
+                let bare = c.x * c.z - c.y * c.y, xx = c.x + 0.1, yy = c.z + 0.1, det = xx * yy - c.y * c.y
+                let mean = SIMD2(Double(camera.fx * at.x / at.z + camera.cx - 0.5), Double(camera.fy * at.y / at.z + camera.cy - 0.5))
+                let opacity = min(1 / (1 + exp(-Double(splats[.opacity][i]))) * (max(bare, 1e-6) / det).squareRoot(), 255.0 / 256)
+                flats.append(Flat(mean: mean, a: yy / det, b: -c.y / det, c: xx / det, opacity: opacity, depth: Double(at.z), color: color(splats, i, simd_normalize(p - camera.centre))))
+            }
+            flats.sort { $0.depth < $1.depth }
+            var worst = 0.0
+            for y in 0..<h { for x in 0..<camera.width {
+                var t = 1.0, sum = SIMD3<Double>()
+                for f in flats {
+                    let d = f.mean - SIMD2(Double(x), Double(y)), alpha = f.opacity * exp(-0.5 * (f.a * d.x * d.x + 2 * f.b * d.x * d.y + f.c * d.y * d.y))
+                    if t < 1.0 / 8192 || alpha < 1.0 / 256 { continue }
+                    sum += alpha * t * f.color
+                    t *= 1 - alpha
+                }
+                let got = image[v * camera.width * h + y * camera.width + x]
+                worst = max(worst, abs(Double(got.x) - sum.x), abs(Double(got.y) - sum.y), abs(Double(got.z) - sum.z), abs(Double(got.w) - t))
+            } }
+            #expect(worst < 0.006, "view \(v)")  // One splat at the threshold of 1/256 may be on either side.
+        }
+    }
+
+    private func color(_ splats: Splats, _ i: Int, _ d: SIMD3<Float>) -> SIMD3<Double> {
+        let x = Double(d.x), y = Double(d.y), z = Double(d.z)
+        let basis = [
+            -0.4886025119 * y, 0.4886025119 * z, -0.4886025119 * x, 1.0925484306 * x * y, -1.0925484306 * y * z, 0.3153915653 * (3 * z * z - 1), -1.0925484306 * x * z,
+            0.5462742153 * (x * x - y * y), -0.5900435899 * y * (3 * x * x - y * y), 2.8906114426 * x * y * z, -0.4570457995 * y * (5 * z * z - 1),
+            0.3731763326 * z * (5 * z * z - 3), -0.4570457995 * x * (5 * z * z - 1), 1.4453057213 * z * (x * x - y * y), -0.5900435899 * x * (x * x - 3 * y * y),
+        ]
+        var c = SIMD3<Double>()
+        for k in 0..<3 {
+            c[k] = 0.5 + 0.2820947918 * Double(splats[.base][3 * i + k])
+            for (j, b) in basis.enumerated() { c[k] += b * Double(splats[.rest][45 * i + 3 * j + k]) }
+            c[k] = max(c[k], 0)
+        }
+        return c
+    }
+
+    /// The gradients along random directions of each group of parameters, against differences of the loss.
+    /// The first moments of a step without memory (beta1 = 0) are the gradients. InstantGS leaves two things out of them: the
+    /// edge where a splat is cut at 1/256, and the opacity that the filter takes from small splats. So here nothing is cut
+    /// and the splats are large.
+    @Test(arguments: [Splats.Group.position, .scale, .rotation, .opacity, .base, .rest])
+    func gradientsAreThoseOfTheLoss(group: Splats.Group) throws {
+        let scene = try Scene(splatCount: 25, spread: -1.4 ... -0.6, minimumAlpha: 1e-7), u = scene.uniforms
+        _ = try scene.run(u, targets: scene.targets)
+        let values = scene.splats[group], count = Splats.widths[group.rawValue] * scene.splats.count
+        let gradient = (0..<count).map { Double(scene.splats.first[group.rawValue].values[$0]) }, start = Array(values[0..<count])
+        var random = SmallRandom(state: 3)
+        for _ in 0..<3 {
+            // Half along the gradient, so that the slope is well above the noise of single precision.
+            let size = gradient.reduce(0) { $0 + $1 * $1 }.squareRoot()
+            let direction = gradient.map { $0 / size + 0.5 * Double.random(in: -1...1, using: &random) / Double(count).squareRoot() }
+            let h = group == .rest || group == .base ? 0.02 : 0.004
+            func loss(_ step: Double) throws -> Double {
+                for i in 0..<count { values[i] = start[i] + Float(step * direction[i]) }
+                return try scene.loss(u)
+            }
+            let slope = try (loss(h) - loss(-h)) / (2 * h), expected = zip(gradient, direction).reduce(0) { $0 + $1.0 * $1.1 }
+            for i in 0..<count { values[i] = start[i] }
+            #expect(abs(slope - expected) < 0.005 * abs(expected), "\(group): \(slope) against \(expected)")
+        }
+    }
+
+    /// With many splats on a tile the lists must still be sorted, and none may be lost.
+    @Test func longListsAreSorted() throws {
+        let scene = try Scene(splatCount: 6000, spread: -5 ... -3.5)
+        let counters = try scene.run(scene.uniforms, targets: nil), depths = scene.renderer.workspace.depths.contents().bindMemory(to: SIMD2<Float>.self, capacity: 12000)
+        let starts = scene.renderer.workspace.tileStarts.contents().bindMemory(to: UInt32.self, capacity: 4096), lists = scene.renderer.workspace.tileCounts.contents().bindMemory(to: UInt32.self, capacity: 4096)
+        let sorted = scene.renderer.workspace.sorted.contents().bindMemory(to: UInt32.self, capacity: 1 << 20), tiles = 9 * 7 * 2
+        var total = 0, worst: Float = 0
+        for tile in 0..<tiles {
+            let list = (0..<Int(lists[tile])).map { sorted[Int(starts[tile]) + $0] }
+            #expect(Set(list).count == list.count)
+            total += list.count
+            for (a, b) in zip(list, list.dropFirst()) { worst = max(worst, depths[Int(a)].x / depths[Int(b)].x - 1) }
+        }
+        #expect(total == Int(counters[1]) && Int(counters[2]) > 256)
+        #expect(worst < 2e-5)
+    }
+}
