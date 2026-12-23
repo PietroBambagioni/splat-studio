@@ -81,6 +81,59 @@ On IMG_2065, LPIPS (VGG, every other held-out photo) is 0.293 for upstream, 0.29
 **Noticed in Brush, not touched:** in `get_tile_offsets`, if padding rows follow the last real tile, that tile's end is never written. Brush's image cache (6 GiB by default) does not hold all the photos of IMG_2065.
 **Sources:** [InstantGS](https://arxiv.org/abs/2612.29510) and [its code](https://github.com/jonggul2/InstantGS); [HiGS](https://arxiv.org/abs/2611.31918) (deferred updates); [DashGaussian](https://arxiv.org/abs/2503.18402) and [TurboGS](https://arxiv.org/abs/2606.15924) (resolution schedules, sampled pixels); [EDGS](https://arxiv.org/abs/2504.13204) and [The Role of Initialization](https://arxiv.org/abs/2603.20714) (first splats); [Robust Gaussian Splatting](https://arxiv.org/abs/2404.04211), [Park et al.](https://openaccess.thecvf.com/content_cvpr_2016/html/Park_Efficient_and_Robust_CVPR_2016_paper.html) and [Moulon et al.](https://hal-enpc.archives-ouvertes.fr/hal-00873517) (exposure from tracked points); [FastGS](https://arxiv.org/abs/2511.04283); [Grendel](https://arxiv.org/abs/2406.18533) (batches of views).
 
+## 2026-12-23: Spike: the training recipe of InstantGS on Metal, as a trainer of our own
+**Status:** approved by Pietro as an experiment in `spike/`; passes its gate on truck (25.7 dB in less than 5 minutes), and on both phone videos with more steps; not in the app
+**Context:** InstantGS (arXiv 2612.29510, Apache-2.0, CUDA only) reports 26.30 dB on truck with 1,600 steps and 8,600 views, where 3DGS has 25.44 with 30,000. `PLAN.md` excludes a trainer of our own from the product, and this does not change it: the spike says whether the recipe is worth more.
+**Decision:** a small trainer in Swift and Metal in `spike/instantgs-metal`, with the Quality preset. Density control runs on the CPU, on the memory it shares with the GPU: 36 events in a training. The CUDA kernels make threadgroups wait for each other (tile splits, onesweep sort), which Metal does not guarantee to work: here binning is count, prefix sum, scatter and a sort per tile. Moments stay in 32 bits: the 8-bit formats of the paper save memory traffic, not steps.
+**Verified:** the plan of all the steps is the one that InstantGS's own code compiles; the image is that of a simple renderer in double precision; the gradients agree with differences of the loss within 0.1%, with nothing cut at 1/256 and large splats, because InstantGS leaves the cut and the filter's opacity out of its gradients and so do we. With the cut and small splats the gradients of scale and rotation differ by more than 4%.
+**Result on truck** (32 held-out photos, `eval_renders.py`, launch to export, M4 Pro): 26.32 and 26.26 dB with seeds 42 and 43, SSIM 0.900, in 60 s with 2.1M splats. That is with InstantGS's own filter (variance 0.1, and opacity taken from small splats): the same PLY has 26.30 dB in Brush's `mip` mode, which has that filter, and only 24.46 in its default mode, which has the one of 3DGS (variance 0.3).
+**So `--standard` is the one to use for viewers:** it trains with the filter of 3DGS and does not cut the tails (`boxScale` 1 instead of 0.7). One run, seed 42: 26.19 dB in our renderer, 26.21 and SSIM 0.897 in Brush's default mode, 65 s, 2.05M splats. The changed Brush, in the same mode: 25.63 dB in 189 s with 1.02M splats, 26.15 in 541 s with 1.49M (next to builds).
+**Result on the phone videos**, `--standard`, PLY rendered by Brush in its default mode, seed 42; the general weights of InstantGS (D-SSIM 0.65, L2 50) or those it uses on truck (1 and 15):
+| | weights | PSNR | SSIM | launch to export | splats | changed Brush |
+|---|---|---|---|---|---|---|
+| IMG_2006 | general | 36.63 | 0.968 | 64 s | 0.91M | 36.50 in 73 s, 36.77 in 89 s, 37.29 in 184 s |
+| | truck | 36.31 | 0.964 | 77 s | 1.44M | |
+| IMG_2065 | general | 24.09 | 0.867 | 120 s | 2.90M | 25.88 in 108 s, 26.30 in 253 s |
+| | truck | 24.55 | 0.886 | 116 s | 2.90M | |
+IMG_2006 with seed 43 has 36.38 in our renderer (36.63 with seed 42): the first photo, of a wall that few others see, goes from 27.6 to 21.5 dB.
+**Longer videos need more steps (`--longer`), not in InstantGS:** 8,592 views are 10 for each of the 861 photos of IMG_2065, against 39 on truck, and its close-ups stayed blurred. With three times the steps between the same events, 24.55 became 26.03 dB in Brush, and 26.54 in our renderer.
+**Near splats:** those 0.5 dB were splats between 0.01 and 0.2 from the camera, which Brush draws and InstantGS does not: training never saw them, and they were a haze over 15 of 124 photos. With `--standard` they are now drawn from 0.01, and the two renderers agree:
+| near splats drawn, seed 42, PLY in Brush | PSNR | SSIM | launch to export | splats | best of the changed Brush |
+|---|---|---|---|---|---|
+| IMG_2065, truck's weights, three times the steps | 26.46 | 0.906 | 211 s | 2.93M | 26.30, 0.911, 253 s |
+| IMG_2006, general weights | 36.62 | 0.967 | 64 s | 0.91M | 37.29, 0.970, 184 s |
+| truck | 26.21 | 0.897 | 65 s | 2.07M | 26.15, 0.898, 541 s |
+**One set of weights for all scenes: truck's (D-SSIM 1, L2 15).** Release build, three times the steps, PSNR in our renderer:
+| weights | IMG_2006 | the same without its first photo | IMG_2065 |
+|---|---|---|---|
+| general (0.65, 50) | 37.52, 132 s | 37.84 | 25.95, 167 s |
+| between (0.8, 30) | 37.42, 142 s | 37.90 | 26.28, 166 s |
+| truck's | 37.22, 150 s | 37.85 | 26.46; seed 43: 26.50, 171 s |
+On IMG_2006 only the photo of the wall tells them apart, and it changes from run to run by 9 dB. Truck has 26.41 dB in 96 s with twice the steps. Chosen on the held-out photos, so a little optimistic. Timings before this table are of a debug build, where density control took 44 of 211 s on IMG_2065; now 2-5 s.
+**More steps still help on IMG_2065:** five times InstantGS's have 26.93 dB, SSIM 0.913, 27.27 with the best factor per channel, in 263 s; three times, 26.50, 0.907, 26.80, in 171 s. The final recipe of the changed Brush: 26.94, 0.914, 27.15, in 263 s, and 26.07-26.13, 26.31-26.35, in 110-115 s. Its plain numbers use the exposure of the held-out photos, ours do not: compare those with the best factor. LPIPS (Brush's, VGG, every other held-out photo): ours 0.276 and 0.287, theirs 0.274 and 0.295, upstream Brush after 30,000 steps 0.293.
+**Misplaced cameras and far points, fixed after the tables above:** the first photos of IMG_2006 show a bare wall, and the SfM placed them with 3 to 28 points, three of them far from all others. Not a place that few photos see, as first thought.
+- The size of the scene, 1.1 times the largest distance of a camera from the mean as in 3DGS, was 63 instead of 6.5, and with it the learning rate of the positions. Cameras beyond 5 times the median distance no longer count (`Dataset.extent`). No change on IMG_2065 and truck, which have none.
+- The first box of splats went around all the points of the SfM, the few very far ones too (270 units where 99% are within 25). It now leaves out 0.5% on each side of each axis.
+- IMG_2006, three times the steps, seeds 42, 43, 44: 37.79, 37.61, 37.67 dB (38.22, 38.06, 38.05 with the best factor), against 36.91-37.22 (37.29-37.56) before; the photo of the wall 33-38 dB instead of 19-23. IMG_2065 and truck stay within 0.05 dB.
+- Tried and removed: no training on photos with fewer than 30 points: 36.75 dB, the photo of the wall 11 dB.
+**How many steps** (`Recipe.viewers`, which is `--standard`; seed 42, but the mean of three seeds for IMG_2006 at x3; in brackets with the best factor):
+| | x1 | x2 | x3 | x5 | long run of the changed Brush |
+|---|---|---|---|---|---|
+| IMG_2006 | 36.97 (37.53), 64 s | 37.33 (37.78), 111 s | 37.69 (38.11), 159 s | | 37.28 (37.74), 193 s |
+| IMG_2065 | | 25.99 (26.29), 118 s | 26.45 (26.75), 164 s | 27.00 (27.25), 264 s | 26.94 (27.15), 263 s |
+| truck | 26.21 (26.27), 65 s | 26.38 (26.43), 95 s | 26.48 (26.53), 142 s | | 26.08, 481 s |
+More steps always help: how long to train is a choice of time against quality, not a property of the scene. Two runs with the same settings differ by up to 0.2-0.3 dB on IMG_2006, so differences below that say nothing.
+**As the app would run it:** `igs` shows `1234/4799 Steps` on a terminal, writes `export_<step>.ply` at the end and every `--export-every` steps, prints `Eval iter N: PSNR x, ssim y`, and fails with a message. Checked on a pseudo-terminal with the patterns of `Brush.swift`: the longest silence is 2.1 s, and SIGTERM stops it in 0.01 s with no partial file under an export's name.
+**Looked at by Pietro** in SuperSplat, 2026-12-23: IMG_2065 (x5) and IMG_2006 (x3) are fine.
+**Known exposures: tried and removed** (7e518f2). The render was multiplied by the gain that the training session had estimated for each photo from COLMAP's tracks. Scored with the best factor per channel for each photo, to be fair to both: IMG_2065 26.48 against 26.77-26.80, IMG_2006 37.24 against 37.56, truck 25.02 against 26.48. The first try was worse for two mistakes of mine, white pixels in the loss and renders cut at white before the gain; these numbers are after both fixes, which were not committed. Their trainer gains 0.15-0.4 dB from the same gains; why ours does not is not known.
+**Limit on the splats (`--max-splats`), not in InstantGS:** IMG_2065 passed 4.4M at step 680 of 1,600 and was still growing. Beyond the limit only the splats with the largest gradients split. The runs above have 3M. Memory peaked at 26-28 GB there; with the photos read straight into the memory of the GPU, and buffers for 3.3M splats instead of 4M, at 22.6 GB, and on truck at 12.5 instead of 14.0 GB with the same scores. Two more changes bring the peak footprint to 13.4 GB on IMG_2065, 10.9 on truck and 10.5 on IMG_2006 (16.3 before), at the same speed (164, 94 and 151 s):
+- the photos at full size are read from disk six steps ahead, instead of all being in memory; only the reduced ones stay;
+- the buffers for the splats in view start at the limit on the splats and grow with what the steps really need, instead of having room for all the splats in all 8 views. A step that does not fit is skipped and changes nothing; none was in these runs.
+**Known limit:** a tile keeps its first 8,192 splats; the longest list had 23,679, and some of the farthest splats got no gradient in those steps.
+**Alternatives:** changing msplat, as first proposed to Pietro: its step is one view with Adam fused into the projection, and the recipe needs 8 views in a step, shared second moments and other statistics, so little would have stayed. Taken from others: sorting in tiles from msplat, one thread for 2x2 pixels from the raster lab of `exp/m3-fast-training`.
+**Comparison planned:** with the changed Brush of `exp/m3-fast-training`, whose best runs today are truck 25.51 dB in 196 s and IMG_2065 25.55 dB in 144 s. It goes on only if truck reaches 25.7 dB in less than 5 minutes.
+**Sources:** https://arxiv.org/abs/2612.29510, https://github.com/jonggul2/InstantGS (3badeb6), https://github.com/rayanht/msplat (1.1.4), Metal Shading Language Specification (2026-06-04) on forward progress and coherence.
+
 ## 2026-12-22: The new SfM trains as well as the old one on IMG_2065
 **Status:** measured
 **Context:** poses and reprojection errors of the new pipeline (Metal SIFT, matching and verification, our COLMAP) match the old ones, but no splat had been trained on them.
