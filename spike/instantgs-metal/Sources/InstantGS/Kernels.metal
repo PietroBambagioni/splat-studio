@@ -17,7 +17,9 @@ constant uint MAX_TILE = 8192;
 constant uint LOCAL_BITS = 13;
 constant uint NONE = 0xffffffffu;
 constant float NEAR = 0.2f;
-constant float FILTER_VARIANCE = 0.1f;
+// The filter of the original 3DGS, which viewers expect, or that of Mip-Splatting, which takes opacity from small splats.
+constant bool STANDARD [[function_constant(3)]];
+constant float FILTER_VARIANCE = STANDARD ? 0.3f : 0.1f;
 constant float MAX_ALPHA = 255.0f / 256;
 constant float STOP_TRANSMITTANCE = 1.0f / 8192;
 constant float CLEAR_PATH = 0.9f;
@@ -181,7 +183,7 @@ kernel void project(device const packed_float3* positions [[buffer(0)]], device 
         conic = float3(c, -b, a) * inverse;
         // The filter makes the splat wider, and this keeps its mass.
         const float bare = max(1e-6f, f.covariance.x * f.covariance.z - b * b);
-        opacity = min(sigmoid(opacities[index]) * sqrt(bare * inverse), MAX_ALPHA);
+        opacity = min(sigmoid(opacities[index]) * (STANDARD ? 1.0f : sqrt(bare * inverse)), MAX_ALPHA);
         e = ellipse(mean, conic, opacity, u);
         visible = false;
         for (int row = e.firstRow; row <= e.lastRow && !visible; row++) {

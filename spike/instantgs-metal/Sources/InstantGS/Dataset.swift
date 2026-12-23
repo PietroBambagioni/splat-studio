@@ -12,6 +12,14 @@ public struct Camera: Sendable {
     public var rotation: simd_float3x3
     public var translation: SIMD3<Float>
     public var centre: SIMD3<Float> { -(rotation.transpose * translation) }
+
+    /// The same camera for a photo of another size: the datasets of 3DGS have photos smaller than their cameras say.
+    func resized(_ width: Int, _ height: Int) -> Camera {
+        let x = Float(width) / Float(self.width), y = Float(height) / Float(self.height)
+        var camera = self
+        (camera.width, camera.height, camera.fx, camera.fy, camera.cx, camera.cy) = (width, height, fx * x, fy * y, cx * x, cy * y)
+        return camera
+    }
 }
 
 /// Four bytes a pixel, the last one not used.
@@ -31,12 +39,19 @@ public struct Dataset: Sendable {
     public init(_ folder: URL, testEvery: Int = 8) throws {
         let sparse = folder.appending(path: "sparse/0")
         let intrinsics = try Self.intrinsics(sparse.appending(path: "cameras.bin"))
-        let cameras = try Self.cameras(sparse.appending(path: "images.bin"), intrinsics).sorted { $0.name < $1.name }
+        images = folder.appending(path: "images")
+        let photos = images
+        let cameras = try Self.cameras(sparse.appending(path: "images.bin"), intrinsics).sorted { $0.name < $1.name }.map { camera in
+            let url = photos.appending(path: camera.name)
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+            else { throw DatasetError.invalid("cannot read \(url.path)") }
+            return camera.resized(width, height)
+        }
         guard cameras.count > 1 else { throw DatasetError.invalid("\(sparse.path) has \(cameras.count) images") }
         training = cameras.enumerated().filter { testEvery == 0 || $0.offset % testEvery != 0 }.map(\.element)
         test = cameras.enumerated().filter { testEvery != 0 && $0.offset % testEvery == 0 }.map(\.element)
         (points, colors) = try Self.points(sparse.appending(path: "points3D.bin"))
-        images = folder.appending(path: "images")
         let mean = training.reduce(SIMD3<Float>()) { $0 + $1.centre } / Float(training.count)
         extent = 1.1 * training.map { simd_distance($0.centre, mean) }.max()!
     }

@@ -39,10 +39,10 @@ final class Pipeline {
     let device: any MTLDevice, queue: any MTLCommandQueue
     private let library: any MTLLibrary
     private var states: [String: any MTLComputePipelineState] = [:]
-    private let minimumAlpha: Float
+    private let minimumAlpha: Float, standard: Bool
 
-    init(minimumAlpha: Float = 1.0 / 256) throws {
-        self.minimumAlpha = minimumAlpha
+    init(minimumAlpha: Float = 1.0 / 256, standard: Bool = false) throws {
+        (self.minimumAlpha, self.standard) = (minimumAlpha, standard)
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw TrainingError.gpu("no Metal device") }
         (self.device, self.queue) = (device, queue)
         let options = MTLCompileOptions()
@@ -55,10 +55,11 @@ final class Pipeline {
         let key = "\(name) \(tile) \(statistics)"
         if let state = states[key] { return state }
         let constants = MTLFunctionConstantValues()
-        var side = UInt32(tile), flag = statistics, alpha = minimumAlpha
+        var side = UInt32(tile), flag = statistics, alpha = minimumAlpha, standard = standard
         constants.setConstantValue(&side, type: .uint, index: 0)
         constants.setConstantValue(&flag, type: .bool, index: 1)
         constants.setConstantValue(&alpha, type: .float, index: 2)
+        constants.setConstantValue(&standard, type: .bool, index: 3)
         let state = try device.makeComputePipelineState(function: library.makeFunction(name: name, constantValues: constants))
         states[key] = state
         return state
@@ -232,7 +233,7 @@ public final class Trainer {
     public init(dataset: Dataset, recipe: Recipe, seed: UInt64 = 42, capacity: Int = 4_000_000, pairs: Int = 64 << 20) throws {
         let start = ContinuousClock.now
         (self.dataset, self.recipe) = (dataset, recipe)
-        pipeline = try Pipeline()
+        pipeline = try Pipeline(standard: recipe.standardFilter)
         plan = recipe.plan
         splats = Splats(pipeline.device, capacity: capacity)
         spare = Splats(pipeline.device, capacity: capacity)

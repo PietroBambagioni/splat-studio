@@ -72,6 +72,14 @@ struct SmallRandom: RandomNumberGenerator {
         #expect(cells == [SIMD3(1, 0, 0)])
     }
 
+    /// Truck: the cameras are for photos of 1957x1091, and the photos are 979x546.
+    @Test func cameraFollowsTheSizeOfThePhoto() {
+        let camera = Camera(name: "", width: 1957, height: 1091, fx: 1163, fy: 1156, cx: 978.5, cy: 545.5, rotation: .init(1), translation: .zero).resized(979, 546)
+        #expect(camera.width == 979 && camera.height == 546)
+        #expect(abs(camera.cx - 489.5) < 1e-3 && abs(camera.cy - 273) < 1e-3)
+        #expect(abs(camera.fx - 1163 * 979 / 1957) < 1e-3 && abs(camera.fy - 1156 * 546 / 1091) < 1e-3)
+    }
+
     @Test func reducingKeepsAFlatPhotoFlat() {
         let photo = Photo(width: 979, height: 546, pixels: Array(repeating: SIMD4(10, 100, 200, 255), count: 979 * 546)).reduced(by: 8)
         #expect(photo.width == 122 && photo.height == 68)
@@ -85,10 +93,10 @@ struct SmallRandom: RandomNumberGenerator {
 
     struct Scene {
         var pipeline: Pipeline, splats: Splats, renderer: Renderer, cameras: [Camera], targets: Targets, photos: [[SIMD4<UInt8>]]
-        init(splatCount: Int = 60, width: Int = GPUTests.width, spread: ClosedRange<Float> = -2.2 ... -1.2, minimumAlpha: Float = 1.0 / 256) throws {
+        init(splatCount: Int = 60, width: Int = GPUTests.width, spread: ClosedRange<Float> = -2.2 ... -1.2, minimumAlpha: Float = 1.0 / 256, standard: Bool = false) throws {
             var random = SmallRandom(state: 7)
             let height = GPUTests.height
-            pipeline = try Pipeline(minimumAlpha: minimumAlpha)
+            pipeline = try Pipeline(minimumAlpha: minimumAlpha, standard: standard)
             splats = Splats(pipeline.device, capacity: splatCount)
             splats.count = splatCount
             for i in 0..<splatCount {
@@ -158,8 +166,8 @@ struct SmallRandom: RandomNumberGenerator {
     }
 
     /// Against a renderer that sorts all the splats and visits all the pixels.
-    @Test(arguments: [72, 420]) func imageIsThatOfASimpleRenderer(width: Int) throws {
-        let scene = try Scene(splatCount: 300, width: width, spread: -4.5 ... -1.5), h = Self.height
+    @Test(arguments: [72, 420], [false, true]) func imageIsThatOfASimpleRenderer(width: Int, standard: Bool) throws {
+        let scene = try Scene(splatCount: 300, width: width, spread: -4.5 ... -1.5, standard: standard), h = Self.height
         _ = try scene.run(scene.uniforms, targets: nil)
         let image = scene.image, splats = scene.splats
         for (v, camera) in scene.cameras.enumerated() {
@@ -176,9 +184,9 @@ struct SmallRandom: RandomNumberGenerator {
                     let x = Double(camera.fx / at.z * (m[k].x - ratio.x * m[k].z)), y = Double(camera.fy / at.z * (m[k].y - ratio.y * m[k].z))
                     c += SIMD3(x * x, x * y, y * y)
                 }
-                let bare = c.x * c.z - c.y * c.y, xx = c.x + 0.1, yy = c.z + 0.1, det = xx * yy - c.y * c.y
+                let bare = c.x * c.z - c.y * c.y, variance = standard ? 0.3 : 0.1, xx = c.x + variance, yy = c.z + variance, det = xx * yy - c.y * c.y
                 let mean = SIMD2(Double(camera.fx * at.x / at.z + camera.cx - 0.5), Double(camera.fy * at.y / at.z + camera.cy - 0.5))
-                let opacity = min(1 / (1 + exp(-Double(splats[.opacity][i]))) * (max(bare, 1e-6) / det).squareRoot(), 255.0 / 256)
+                let opacity = min(1 / (1 + exp(-Double(splats[.opacity][i]))) * (standard ? 1 : (max(bare, 1e-6) / det).squareRoot()), 255.0 / 256)
                 flats.append(Flat(mean: mean, a: yy / det, b: -c.y / det, c: xx / det, opacity: opacity, depth: Double(at.z), color: color(splats, i, simd_normalize(p - camera.centre))))
             }
             flats.sort { $0.depth < $1.depth }

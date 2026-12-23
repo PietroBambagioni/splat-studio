@@ -20,6 +20,8 @@ public struct Recipe: Sendable {
     public var dssim = 0.65, l2 = 6.0
     public var entropy = 0.03, scalePenalty = 1e-7
     public var boxScale = 0.25
+    /// Train for the filter of the original 3DGS instead of InstantGS's own.
+    public var standardFilter = false
 
     public var densifyFrom = 60, densifyUntil = 700
     public var splitInterval = 40, splitThreshold = 0.0005 * 1.5
