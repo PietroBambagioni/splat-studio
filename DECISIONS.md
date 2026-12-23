@@ -38,6 +38,14 @@ IMG_2006 with seed 43 has 36.38 in our renderer (36.63 with seed 42): the first 
 | IMG_2065, truck's weights, three times the steps | 26.46 | 0.906 | 211 s | 2.93M | 26.30, 0.911, 253 s |
 | IMG_2006, general weights | 36.62 | 0.967 | 64 s | 0.91M | 37.29, 0.970, 184 s |
 | truck | 26.21 | 0.897 | 65 s | 2.07M | 26.15, 0.898, 541 s |
+**One set of weights for all scenes: truck's (D-SSIM 1, L2 15).** Release build, three times the steps, PSNR in our renderer:
+| weights | IMG_2006 | the same without its first photo | IMG_2065 |
+|---|---|---|---|
+| general (0.65, 50) | 37.52, 132 s | 37.84 | 25.95, 167 s |
+| between (0.8, 30) | 37.42, 142 s | 37.90 | 26.28, 166 s |
+| truck's | 37.22, 150 s | 37.85 | 26.46; seed 43: 26.50, 171 s |
+On IMG_2006 only the photo of the wall tells them apart, and it changes from run to run by 9 dB. Truck has 26.41 dB in 96 s with twice the steps. Chosen on the held-out photos, so a little optimistic. Timings before this table are of a debug build, where density control took 44 of 211 s on IMG_2065; now 2-5 s.
+**Known exposures: tried and removed** (7e518f2). The render was multiplied by the gain that the training session had estimated for each photo from COLMAP's tracks. Scored with the best factor per channel for each photo, to be fair to both: IMG_2065 26.48 against 26.77-26.80, IMG_2006 37.24 against 37.56, truck 25.02 against 26.48. The first try was worse for two mistakes of mine, white pixels in the loss and renders cut at white before the gain; these numbers are after both fixes, which were not committed. Their trainer gains 0.15-0.4 dB from the same gains; why ours does not is not known.
 **Limit on the splats (`--max-splats`), not in InstantGS:** IMG_2065 passed 4.4M at step 680 of 1,600 and was still growing. Beyond the limit only the splats with the largest gradients split. The runs above have 3M. Memory peaks at 26-28 GB there, 16.6 GB on IMG_2006.
 **Known limit:** a tile keeps its first 8,192 splats; the longest list had 23,679, and some of the farthest splats got no gradient in those steps.
 **Alternatives:** changing msplat, as first proposed to Pietro: its step is one view with Adam fused into the projection, and the recipe needs 8 views in a step, shared second moments and other statistics, so little would have stayed. Taken from others: sorting in tiles from msplat, one thread for 2x2 pixels from the raster lab of `exp/m3-fast-training`.

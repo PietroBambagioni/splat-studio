@@ -154,9 +154,7 @@ struct SmallRandom: RandomNumberGenerator {
             targets = Targets(photos: buffer, starts: [0, UInt32(width * height)])
             renderer = Renderer(pipeline, try Workspace(pipeline, splats: 2 * splatCount, pairs: 1 << 20, pixels: 2 * width * height, tiles: 4096))
         }
-        /// The second photo is as if taken with another exposure.
-        let gains = [SIMD3<Float>(1, 1, 1), SIMD3(0.7, 0.9, 1.3)]
-        var views: [ViewData] { zip(cameras, gains).map { camera, gain in var camera = camera; camera.gain = gain; return ViewData(camera, width: camera.width, height: camera.height) } }
+        var views: [ViewData] { cameras.map { ViewData($0, width: $0.width, height: $0.height) } }
         var uniforms: Uniforms {
             var u = Uniforms()
             (u.width, u.height, u.degree, u.dssim, u.l2, u.step) = (UInt32(cameras[0].width), UInt32(cameras[0].height), 3, 0.6, 5, 1)
@@ -183,7 +181,7 @@ struct SmallRandom: RandomNumberGenerator {
             let image = image, w = cameras[0].width, h = cameras[0].height, taps = [0.307801329123, 0.384397341753, 0.307801329123]
             var total = 0.0
             for v in 0..<2 { for c in 0..<3 {
-                func x(_ i: Int, _ j: Int) -> Double { Double(image[v * w * h + j * w + i][c] * gains[v][c]) }
+                func x(_ i: Int, _ j: Int) -> Double { Double(image[v * w * h + j * w + i][c]) }
                 func y(_ i: Int, _ j: Int) -> Double { Double(photos[v][j * w + i][c]) / 255 }
                 var sum = 0.0
                 for j in 0..<h { for i in 0..<w {

@@ -30,7 +30,6 @@ struct View {
     float4 centre;            // of the camera, in the world
     float fx, fy, cx, cy;     // in pixels; pixel i has its centre at coordinate i
     float limitX, limitY, padding0, padding1;
-    float4 gain;              // of the photo: how much brighter it is than the splats, for each channel
 };
 
 struct Uniforms {
@@ -461,7 +460,7 @@ static inline float3 targetColor(uchar4 pixel) { return float3(pixel.rgb) / 255;
 // Derivatives of SSIM by the statistics of the 3x3 window around each pixel, divided by two except the variance's.
 kernel void windowDerivatives(device const float4* image [[buffer(0)]], device const uchar4* targets [[buffer(1)]],
                               constant uint* targetStarts [[buffer(2)]], constant Uniforms& u [[buffer(3)]],
-                              device packed_float3* derivatives [[buffer(4)]], constant View* views [[buffer(6)]], uint3 id [[thread_position_in_grid]]) {
+                              device packed_float3* derivatives [[buffer(4)]], uint3 id [[thread_position_in_grid]]) {
     const uint pixels = u.width * u.height;
     device const float4* x = image + id.z * pixels;
     device const uchar4* y = targets + targetStarts[id.z];
@@ -471,7 +470,7 @@ kernel void windowDerivatives(device const float4* image [[buffer(0)]], device c
         if (any(at < 0) || at.x >= int(u.width) || at.y >= int(u.height)) continue;
         const uint pixel = uint(at.y) * u.width + uint(at.x);
         const float w = TAPS[dx + 1] * TAPS[dy + 1];
-        const float3 a = x[pixel].rgb * views[id.z].gain.rgb, b = targetColor(y[pixel]);
+        const float3 a = x[pixel].rgb, b = targetColor(y[pixel]);
         meanX += w * a; meanY += w * b; xx += w * a * a; yy += w * b * b; xy += w * a * b;
     }
     const float3 varianceX = xx - meanX * meanX, varianceY = yy - meanY * meanY, covariance = xy - meanX * meanY;
@@ -488,7 +487,7 @@ kernel void windowDerivatives(device const float4* image [[buffer(0)]], device c
 kernel void lossGradient(device const float4* image [[buffer(0)]], device const uchar4* targets [[buffer(1)]],
                          constant uint* targetStarts [[buffer(2)]], constant Uniforms& u [[buffer(3)]],
                          device const packed_float3* derivatives [[buffer(4)]], device packed_float3* gradient [[buffer(5)]],
-                         constant View* views [[buffer(6)]], uint3 id [[thread_position_in_grid]]) {
+                         uint3 id [[thread_position_in_grid]]) {
     const uint pixels = u.width * u.height, first = id.z * pixels, here = id.y * u.width + id.x;
     float3 mean = 0, variance = 0, covariance = 0;
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
@@ -498,9 +497,9 @@ kernel void lossGradient(device const float4* image [[buffer(0)]], device const 
         const float w = TAPS[dx + 1] * TAPS[dy + 1];
         mean += w * float3(derivatives[pixel]); variance += w * float3(derivatives[pixel + 1]); covariance += w * float3(derivatives[pixel + 2]);
     }
-    const float3 gain = views[id.z].gain.rgb, x = image[first + here].rgb * gain, y = targetColor(targets[targetStarts[id.z] + here]), difference = x - y;
+    const float3 x = image[first + here].rgb, y = targetColor(targets[targetStarts[id.z] + here]), difference = x - y;
     const float scale = 1 / float(3 * pixels);
-    gradient[first + here] = scale * gain * ((1 - u.dssim) * sign(difference) - 2 * u.dssim * (mean + x * variance + y * covariance)
+    gradient[first + here] = scale * ((1 - u.dssim) * sign(difference) - 2 * u.dssim * (mean + x * variance + y * covariance)
                                       + 2 * u.l2 * difference);
 }
 
