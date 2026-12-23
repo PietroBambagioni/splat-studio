@@ -2,9 +2,17 @@ import Foundation
 
 public enum TrainingError: Error, Equatable, LocalizedError {
     case noDataset
+    case invalidParameters
+    /// The trainer exited normally without exporting its last step: brush-cli d43bd1e also exits 0
+    /// when training panics.
+    case missingLastExport(step: Int)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidParameters:
+            "Training needs at least one step, an export interval and a refine interval of at least one step, SH degree 0-3, and test views every 2 or more images."
+        case .missingLastExport(let step):
+            "The trainer stopped before exporting step \(step), the last one. Its log, train.log, is in the run folder."
         case .noDataset: "The project has no dataset yet: run the pipeline through undistortion first."
         }
     }
@@ -27,10 +35,10 @@ public struct TrainingRun: Codable, Equatable, Sendable {
     public var startedAt: Date
     public var finishedAt: Date?
     public var error: String?
-    /// SHA-256 of the brush-cli executable. brush-cli reports only its crate version, the same
+    /// SHA-256 of the trainer's executable. brush-cli reports only its crate version, the same
     /// across commits, so the hash identifies the build.
     public var trainerSHA256: String
-    public var parameters: Brush.Parameters
+    public var parameters: TrainingParameters
     /// `ProjectStore.datasetFingerprint()` when the run started. If the current value differs,
     /// the run was trained on an older dataset.
     public var dataset: String
@@ -78,23 +86,33 @@ extension ProjectStore {
         return try Fingerprint.of(files.map { try Fingerprint.ofFile(at: $0) })
     }
 
+    /// The images in the sparse model of a dataset: `images.bin` starts with their number.
+    static func photoCount(of dataset: URL) throws -> Int {
+        let file = try FileHandle(forReadingFrom: dataset.appending(path: "sparse/0/images.bin"))
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: 8) ?? Data()
+        guard bytes.count == 8 else { throw CocoaError(.fileReadCorruptFile) }
+        return Int(clamping: bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) })
+    }
+
     /// The runs in `runs/`, newest first. Folders without a readable `run.json` are skipped.
     public nonisolated func runs() throws -> [(folder: URL, run: TrainingRun)] {
         try Self.runs(in: root)
     }
 
-    /// Trains Brush on `dataset/` in a new run folder and returns the folder. A failed or
+    /// Runs a trainer on `dataset/` in a new run folder and returns the folder. A failed or
     /// cancelled run keeps its folder, with the error in `run.json`. The pipeline cannot run
     /// meanwhile (`pipelineBusy`), so `dataset/` does not change under the trainer.
     @discardableResult
     public func train(
-        executable: URL, parameters: Brush.Parameters, progress: StepReporter = .ignored
+        executable: URL, parameters: TrainingParameters, progress: StepReporter = .ignored
     ) async throws -> URL {
         let dataset = root.appending(path: StepID.undistort.directoryName)
         guard manifest.steps[.undistort]?.status == .done, let fingerprint = try datasetFingerprint() else {
             throw TrainingError.noDataset
         }
-        _ = try Brush.arguments(dataset: dataset, output: dataset, parameters: parameters)  // Validates.
+        let parameters = parameters.planned(photos: try Self.photoCount(of: dataset))
+        _ = try parameters.arguments(dataset: dataset, output: dataset)  // Validates.
         guard !isRunning else { throw ProjectError.pipelineBusy }
         isRunning = true
         defer { isRunning = false }
@@ -118,7 +136,7 @@ extension ProjectStore {
             try? TrainingRun.pruneExports(in: folder)
         }
         do {
-            run.evaluations = try await Brush.train(
+            run.evaluations = try await Trainer.run(
                 executable: executable, dataset: dataset, output: folder, parameters: parameters, progress: progress)
         } catch {
             run.status = .failed

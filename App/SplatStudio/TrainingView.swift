@@ -2,7 +2,7 @@ import AppKit
 import StudioCore
 import SwiftUI
 
-/// Settings of the next Brush run and the project's runs on the left, the preview of a run on
+/// Settings of the next training run and the project's runs on the left, the preview of a run on
 /// the right.
 struct TrainingView: View {
     @Bindable var model: ProjectModel
@@ -74,21 +74,16 @@ struct TrainingView: View {
                 }
             }
             Form {
-                Picker("Steps", selection: $model.trainingParameters.iterations) {
-                    // The newest run may have used another count: keep it selectable.
-                    let counts = Set([5_000, 10_000, 15_000, 30_000, 50_000, model.trainingParameters.iterations])
-                    ForEach(counts.sorted(), id: \.self) { Text($0.formatted()).tag($0) }
+                Picker("Trainer", selection: $model.trainer) {
+                    ForEach(Trainer.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                Picker("SH degree", selection: $model.trainingParameters.shDegree) {
-                    ForEach(0...3, id: \.self) { Text("\($0)").tag($0) }
+                .help("InstantGS is our own trainer, with the recipe of that method. Brush corrects the exposure of the photos, and can train by a number of steps.")
+                Picker("Quality", selection: $model.trainingQuality) {
+                    ForEach(TrainingQuality.allCases, id: \.self) { Text($0.label).tag(TrainingQuality?.some($0)) }
+                    if model.trainer == .brush { Text("By steps").tag(TrainingQuality?.none) }
                 }
-                Picker("Refine every", selection: $model.trainingParameters.refineEvery) {
-                    Text("200 steps (default)").tag(Int?.none)
-                    // The newest run may have used another interval: keep it selectable.
-                    let intervals = Set([500, 1_000] + [model.trainingParameters.refineEvery].compactMap { $0 })
-                    ForEach(intervals.sorted(), id: \.self) { Text("\($0.formatted()) steps").tag(Int?.some($0)) }
-                }
-                .help("Brush grows and prunes splats this often. It advises about the number of images that cover the scene: on a room of 986 images, 1,000 halved the splats and the time at the same PSNR.")
+                .help("Fast takes 1 to 2 minutes, High 2.5 to 4.5, for 200 to 1,000 photos. The steps follow from the number of photos.")
+                if model.trainingQuality == nil { steps }
                 Toggle("Score held-out views", isOn: $model.scoresHeldOutViews)
                     .help("Hold out every 8th image from training and report PSNR and SSIM on them.")
             }
@@ -98,6 +93,43 @@ struct TrainingView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// The settings of Brush by a number of steps.
+    @ViewBuilder private var steps: some View {
+        Picker("Steps", selection: $model.trainingParameters.iterations) {
+            // The newest run may have used another count: keep it selectable.
+            let counts = Set([5_000, 10_000, 15_000, 30_000, 50_000, model.trainingParameters.iterations])
+            ForEach(counts.sorted(), id: \.self) { Text($0.formatted()).tag($0) }
+        }
+        Picker("SH degree", selection: $model.trainingParameters.shDegree) {
+            ForEach(0...3, id: \.self) { Text("\($0)").tag($0) }
+        }
+        Picker("Refine every", selection: $model.trainingParameters.refineEvery) {
+            Text("200 steps (default)").tag(Int?.none)
+            // The newest run may have used another interval: keep it selectable.
+            let intervals = Set([500, 1_000] + [model.trainingParameters.refineEvery].compactMap { $0 })
+            ForEach(intervals.sorted(), id: \.self) { Text("\($0.formatted()) steps").tag(Int?.some($0)) }
+        }
+        .help("Brush grows and prunes splats this often. It advises about the number of images that cover the scene: on a room of 986 images, 1,000 halved the splats and the time at the same PSNR.")
+    }
+}
+
+extension Trainer {
+    var label: String {
+        switch self {
+        case .instantGS: "InstantGS"
+        case .brush: "Brush"
+        }
+    }
+}
+
+extension TrainingQuality {
+    var label: String {
+        switch self {
+        case .fast: "Fast"
+        case .high: "High"
         }
     }
 }
@@ -120,9 +152,7 @@ private struct RunRow: View {
                             .help("Trained on an older dataset.")
                     }
                 }
-                Text(([
-                    "\(run.parameters.iterations.formatted()) steps", "SH \(run.parameters.shDegree)",
-                ] + [run.parameters.refineEvery.map { "refine \($0.formatted())" }].compactMap { $0 }).joined(separator: " · "))
+                Text(settings)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if run.status == .running, let progress = model.trainingProgress {
@@ -147,6 +177,14 @@ private struct RunRow: View {
                 .disabled(entry.run.status == .running)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.folder]) }
         }
+    }
+
+    /// "InstantGS · High · 4,799 steps", or "Brush · 30,000 steps · SH 3 · refine 500" for a run by steps.
+    private var settings: String {
+        let parameters = entry.run.parameters, steps = "\(parameters.iterations.formatted()) steps", trainer = (parameters.trainer ?? .brush).label
+        if let quality = parameters.quality { return [trainer, quality.label, steps].joined(separator: " · ") }
+        return ([trainer, steps, "SH \(parameters.shDegree)"] + [parameters.refineEvery.map { "refine \($0.formatted())" }].compactMap { $0 })
+            .joined(separator: " · ")
     }
 
     @ViewBuilder private var status: some View {

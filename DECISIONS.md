@@ -16,6 +16,28 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: Two trainers in the app, ours and the changed Brush, with a quality instead of steps
+**Status:** decided by Pietro (option A of the proposal), after looking at two models of our trainer in SuperSplat
+**Context:** our trainer is ready (entry of the same day on InstantGS), and the entry below says that both new trainers go in together.
+**Decision:**
+- The Training view has a trainer, InstantGS (ours, the default of a new project) or Brush, and a quality. The steps follow from the number of photos: InstantGS takes its 1,600 steps once for Fast (twice above 400 photos) and three times for High (five times above 500); Brush 13,000 or 26,000, the `standard` and `long` recipes of `spike/brush/train.py`. The thresholds rest on three scenes.
+- Brush by a number of steps stays, with SH degree and refine interval: it is what the runs of today are, and the changed Brush gives them the same scores within the spread between runs. A project with runs still starts from the settings of its newest one.
+- `run.json` has two optional fields more, `trainer` and `quality`. Without them a run is a Brush run by steps.
+- Ours is a program, `igs`, that the app runs as it runs Brush: cancelling is SIGTERM, its 10-13 GB go back to the system when it ends, and a crash does not take the app with it. The kernels are inside it, so its hash in `run.json` identifies them too. Building the app builds it.
+- It moved from `spike/instantgs-metal` to `Trainer/`, with the notices of InstantGS and msplat (Apache-2.0). `spike/brush` builds the changed Brush into `spike/tools/brush-d43bd1e-fast/`, where the app takes it.
+- The build phase that compiles `igs` needs `ENABLE_USER_SCRIPT_SANDBOXING = NO`: SwiftPM starts a sandbox of its own, and macOS does not allow one inside another.
+
+**Checked** in the running app, on battery (so the times are upper bounds), every 8th photo held out:
+
+| | From the app | Prototype |
+|---|---|---|
+| IMG_2065, InstantGS High | 26.98 dB, 4 min 48 s | 27.00 dB |
+| IMG_2006, InstantGS High | 37.82 dB, 2 min 48 s | 37.69 dB (3 seeds) |
+| IMG_2006, Brush Fast | 36.82 dB, 1 min 36 s | 36.4-36.75 dB |
+
+Cancel stops `igs` in 0.2 s. The live preview keeps up in an optimized build, where a snapshot of 2.9 M splats loads in 2.1 s. In a debug build SplatIO is much slower and the preview falls behind: when IMG_2065 ended, at step 7,999, it still showed step 5,600. Use Release to watch a long video. No drone video has been trained on yet.
+**Alternatives:** ours with the Brush of before, as recommended to Pietro: no patches of 8,200 lines to carry along, for nearly the same results. Ours as a library in the app: it would save the parsing of its lines, and take the app down with it.
+
 ## 2026-12-23: The app keeps its Brush until our own trainer is ready, then both new trainers go in together
 **Status:** decided by Pietro
 **Context:** with the Brush the app ships, a long video trains in 23 to 45 minutes. Two experiments of today take 1 to 4 minutes for a better score: the changed Brush of the next entry, ready for the app, and a trainer of our own (`exp/instantgs-metal`: the recipe of InstantGS in Swift and Metal), which still lacks what the app needs around it. The proposal was to ship the first while waiting for the second.

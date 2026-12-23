@@ -44,12 +44,16 @@ final class ProjectModel {
     private var runTask: Task<Void, Never>?
     /// Settings of the next training run. They start as those of the newest run, so a new run
     /// repeats it (seed included) unless changed; only the export interval is the current default.
-    var trainingParameters = Brush.Parameters()
+    var trainingParameters = {
+        var parameters = TrainingParameters()
+        (parameters.trainer, parameters.quality) = (.instantGS, .high)
+        return parameters
+    }()
     /// Runs in `runs/`, newest first.
     private(set) var runs: [RunEntry] = []
     /// Fingerprint of the current dataset; runs with another one trained on an older dataset.
     private(set) var datasetFingerprint: String?
-    /// What Brush is doing; nil when no training runs.
+    /// What the trainer is doing; nil when no training runs.
     private(set) var trainingProgress: (stage: String, fraction: Double?)?
     private(set) var trainingStartedAt: Date?
     private var trainTask: Task<Void, Never>?
@@ -69,8 +73,8 @@ final class ProjectModel {
         loadOutputs()
         if let newest = runs.first {
             trainingParameters = newest.run.parameters
-            // How often Brush exports is the live preview's cadence, not a training setting.
-            trainingParameters.exportEvery = Brush.Parameters().exportEvery
+            // How often a trainer exports is the live preview's cadence, not a training setting.
+            trainingParameters.exportEvery = TrainingParameters().exportEvery
         }
     }
 
@@ -84,7 +88,27 @@ final class ProjectModel {
     var isBusy: Bool { isRunning || isImporting || isTraining }
     var hasDataset: Bool { doneRecord(.undistort) != nil }
 
-    /// Brush holds out every 8th image, as in the M0 trainer comparison, and scores them.
+    /// Runs without a trainer are from before there was a choice.
+    var trainer: Trainer {
+        get { trainingParameters.trainer ?? .brush }
+        set {
+            trainingParameters.trainer = newValue
+            // Only Brush can train by a number of steps.
+            if newValue == .instantGS, trainingParameters.quality == nil { trainingParameters.quality = .high }
+        }
+    }
+
+    /// Nil: by a number of steps.
+    var trainingQuality: TrainingQuality? {
+        get { trainingParameters.quality }
+        set {
+            // The steps of a recipe say nothing to who chooses them by hand.
+            if newValue == nil, trainingParameters.quality != nil { trainingParameters.iterations = TrainingParameters().iterations }
+            trainingParameters.quality = newValue
+        }
+    }
+
+    /// The trainer holds out every 8th image, as in the M0 trainer comparison, and scores them.
     var scoresHeldOutViews: Bool {
         get { trainingParameters.evalSplitEvery != nil }
         set { trainingParameters.evalSplitEvery = newValue ? 8 : nil }
@@ -192,21 +216,21 @@ final class ProjectModel {
         }
     }
 
-    /// Trains Brush, bundled in the app, on the dataset in a new run folder.
+    /// Runs the chosen trainer, bundled in the app, on the dataset in a new run folder.
     func train() {
         guard !isBusy else { return }
-        guard let brush = Bundle.main.url(forAuxiliaryExecutable: "brush-cli") else {
-            errorMessage = "brush-cli is missing from the app bundle."
+        guard let executable = Bundle.main.url(forAuxiliaryExecutable: trainer.executableName) else {
+            errorMessage = "\(trainer.executableName) is missing from the app bundle."
             return
         }
         let parameters = trainingParameters
         trainingStartedAt = .now
         trainTask = Task {
             do {
-                try await store.train(executable: brush, parameters: parameters, progress: StepReporter { stage, fraction in
+                try await store.train(executable: executable, parameters: parameters, progress: StepReporter { stage, fraction in
                     Task { @MainActor in
                         guard self.isTraining else { return }  // An update that arrives after the end.
-                        // The run folder exists once Brush reports: list it as running.
+                        // The run folder exists once the trainer reports: list it as running.
                         if self.trainingProgress == nil { self.loadRuns() }
                         self.trainingProgress = (stage, fraction)
                     }

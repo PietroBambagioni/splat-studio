@@ -1,7 +1,7 @@
 # A faster Brush
 
-Brush `d43bd1e`, the trainer the app ships, with changes that make a training step cheaper and options that need fewer
-steps. Without the options it reaches the scores of upstream, within the spread between runs. The measurements, what was
+Brush `d43bd1e` with changes that make a training step cheaper and options that need fewer
+steps. The app ships it next to our own trainer (`Trainer/`). Without the options it reaches the scores of upstream, within the spread between runs. The measurements, what was
 tried and discarded, and the sources are in `DECISIONS.md`, 2026-12-23.
 
 | File | |

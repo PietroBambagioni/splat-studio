@@ -10,7 +10,8 @@ Native macOS app that turns iPhone and drone videos into 3D Gaussian splats. Per
 user on an Apple Silicon Mac (M4 Pro, 48 GB).
 1. **StudioCore** (SwiftPM package, no UI): project on disk, pipeline steps, frame extraction, blur, SfM.
 2. **App** (SwiftUI, `App/`): projects, sources, pipeline, frame grid; later preview and editor.
-3. **External tools**: COLMAP for SfM, Brush for training, SuperSplat in a `WKWebView` for editing.
+3. **Trainer** (SwiftPM package, `Trainer/`): our own trainer in Swift and Metal; the app runs its program, `igs`.
+4. **External tools**: COLMAP for SfM, a changed Brush as the other trainer, SuperSplat in a `WKWebView` for editing.
 
 ## Non-negotiable rules
 
@@ -46,7 +47,9 @@ user on an Apple Silicon Mac (M4 Pro, 48 GB).
 
 ```bash
 tools/colmap/install.sh                                       # new clone: the app's COLMAP, from git
+spike/brush/build.sh                                          # new clone: the app's Brush (Rust, 3-5 minutes)
 cd StudioCore && swift test                                   # StudioCore tests
+cd Trainer && swift test                                      # our trainer; the GPU for 4 s
 xcodebuild -project App/SplatStudio.xcodeproj -scheme SplatStudio \
   -derivedDataPath App/.build build                           # app, warnings must stay at zero
 open App/.build/Build/Products/Debug/SplatStudio.app          # run it
@@ -60,7 +63,7 @@ Checks on real data are test suites that run only when their environment variabl
 need COLMAP, Brush or captures, and take seconds to minutes); the variables are documented above
 each suite: `RealMediaChecks`, `RealColmapModelCheck`, `RealGPUMatcherCheck`, `RealSfMCheck`,
 `RealSfMCancelCheck`, `RealBrushCheck`, `RealEditorCheck`, `RealColmapIdentityCheck`,
-`RealLoopPairsCheck`, `RealSIFTCheck`. Use `-c release` for timings. Put their output in `video/`.
+`RealLoopPairsCheck`, `RealSIFTCheck`, `RealTrainersCheck`. Use `-c release` for timings. Put their output in `video/`.
 Those that run COLMAP take the one named by `STUDIOCORE_COLMAP`: use the app's,
 `spike/tools/colmap-4.2.1-splat/colmap/bin/colmap`, not Homebrew's.
 
@@ -99,6 +102,7 @@ The name says what the branch contains, e.g. `feat/m2-colmap-runner`. Never push
 | Folder | Contents | In git? |
 |---|---|---|
 | `StudioCore/` | SwiftPM package: project store, pipeline steps, imaging | yes |
+| `Trainer/` | SwiftPM package of our own trainer; building the app builds it too | yes |
 | `App/` | Xcode project and SwiftUI sources (`App/.build/` is the build output) | yes, except `.build/` |
 | `spike/scripts/`, `spike/webview-host/` | Prototypes and measurement scripts | yes |
 | `tools/colmap/` | The COLMAP the app ships: archive, list of its libraries, patches, scripts; it is extracted or built in `spike/tools/colmap-4.2.1-splat/` | yes |

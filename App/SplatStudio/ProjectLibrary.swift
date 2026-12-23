@@ -16,19 +16,29 @@ final class ProjectLibrary {
         recents = (UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []).map(Self.normalized)
         #if DEBUG
         // For automated screenshots without clicks:
-        // `SplatStudio -openProject /path/to/project [-runThrough sfm | -train YES [-trainSteps 7000]
-        // [-trainRefineEvery 1000]]`.
+        // `SplatStudio -openProject /path/to/project [-runThrough sfm | -train YES [-trainer brush]
+        // [-trainQuality fast | -trainSteps 7000 [-trainRefineEvery 1000]] [-trainScore YES]]`.
         if let path = UserDefaults.standard.string(forKey: "openProject") {
             let url = Self.normalized(path)
             let last = UserDefaults.standard.string(forKey: "runThrough").flatMap(StepID.init(rawValue:))
             let train = UserDefaults.standard.bool(forKey: "train")
             let steps = UserDefaults.standard.integer(forKey: "trainSteps")
             let refineEvery = UserDefaults.standard.integer(forKey: "trainRefineEvery")
+            let trainer = UserDefaults.standard.string(forKey: "trainer").flatMap(Trainer.init(rawValue:))
+            let quality = UserDefaults.standard.string(forKey: "trainQuality").flatMap(TrainingQuality.init(rawValue:))
+            let scores = UserDefaults.standard.bool(forKey: "trainScore")
             Task {
                 await load(url) { try ProjectStore.open(at: url) }
                 if let last { current?.run(through: last) }
                 if train {
-                    if steps > 0 { current?.trainingParameters.iterations = steps }
+                    if let trainer { current?.trainer = trainer }
+                    if let quality { current?.trainingQuality = quality }
+                    if steps > 0 {
+                        current?.trainer = .brush
+                        current?.trainingQuality = nil
+                        current?.trainingParameters.iterations = steps
+                    }
+                    if scores { current?.scoresHeldOutViews = true }
                     if refineEvery > 0 { current?.trainingParameters.refineEvery = refineEvery }
                     current?.train()
                 }

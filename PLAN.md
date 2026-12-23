@@ -55,7 +55,7 @@ Four components:
 External dependencies:
 
 - **COLMAP** 4.2.1, run as a subprocess, for SfM and undistortion. Our own build, frozen in the app with its libraries.
-- **Trainer**: Brush `main` pinned at commit d43bd1e (decided in M0), built from source.
+- **Trainers**: our own, in `Trainer/` (the recipe of InstantGS on Metal), and Brush `main` pinned at commit d43bd1e with the changes of `spike/brush`, built from source. Both in the app since 2026-12-23; until then only Brush, unchanged (decided in M0).
 - **SuperSplat** v3.10.2 (MIT), built from the tag and bundled in the app.
 - **libjpeg-turbo** 3.2.1, a static library in `StudioCore/Vendor/`, for the Metal SIFT.
 - **MetalSplatter** (MIT) for the preview, pinned to a commit. The latest tag (1.0.1, Feb 2026) rejects PLY files with SH degree below 3; the fix was merged in Sep 2026.
@@ -113,7 +113,7 @@ Implemented in `StudioCore/` (`ProjectStore`), with unit tests.
 
   msplat matches the original 3DGS (independent reruns on truck: 25.25-25.41 dB) and is 2.7× faster, but it fails the criterion: 0.83 dB below Brush `main`, with three times the memory. **Decided (2026-12-09): Brush `main` pinned at d43bd1e.** Times were measured on AC power only: on battery, and with the lid closed, msplat took 21-37 min for the same run.
 - *Integrating Brush.* `brush-cli` (headless, added after v0.3.0) prints no progress when its output is not a terminal. `brush-c` offers a blocking `train_and_save` with a per-step progress callback but no cancellation. Live preview in both cases goes through `.ply` exports every N steps (`--export-every`). Settle in M3: subprocess with progress from logs, or a small wrapper over `brush-c` that prints progress and is cancelled by killing it.
-- A custom trainer is excluded: a differentiable rasterizer with backward pass and densification in Metal is a project of its own.
+- A custom trainer was excluded until 2026-12-23, as a project of its own. The experiment on InstantGS wrote one, and Pietro decided to put it in the app next to a faster Brush: it trains a long video in 1 to 5 minutes with a better score than Brush's 23 to 45 minutes (see `DECISIONS.md`).
 
 **Viewer and editor: SuperSplat in a `WKWebView` (decided 2026-12-09).** Alternatives were SuperSplat as an external browser tool, and a native Metal viewer/editor built on MetalSplatter. Embedding removes the native editor (the largest and riskiest part of the plan, including SH rotation when baking transforms) and brings 8 selection tools, transforms and every export format.
 
@@ -180,8 +180,8 @@ Estimates assume full-time work.
 
 ### M3: training (~1 week)
 
-- Integration of Brush (see "Integrating Brush" under decisions). Done: `Brush.train` runs brush-cli under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations). The app bundles brush-cli and starts runs from its Training view. Snapshots are `export_<step>.ply`, the step zero-padded to the width of the step count (`export_05000.ply` in a 30k run). IMG_2006 (247 images at 1920×1080) trains 30k steps in 17 min from the app, 7k steps in 3 min.
-- Few exposed parameters: iterations, SH degree. Done: steps, SH degree, and a switch that holds out every 8th image and scores it (off by default). Since 2026-12-22 also the refine interval (Brush's 200 by default).
+- Integration of Brush (see "Integrating Brush" under decisions). Done: `Trainer.run` runs brush-cli, and since 2026-12-23 our own `igs`, under a pseudo-terminal (`ToolRunner` terminal mode) with progress, final evaluation and PLY snapshots. Runs live in `runs/<yyyyMMdd-HHmmss>/` (`ProjectStore.train`, `run.json` with status, parameters, trainer hash, dataset fingerprint and evaluations). The app bundles both programs and starts runs from its Training view. Snapshots are `export_<step>.ply`, the step zero-padded to the width of the step count (`export_05000.ply` in a 30k run). IMG_2006 (247 images at 1920×1080) trains 30k steps in 17 min from the app, 7k steps in 3 min.
+- Few exposed parameters: iterations, SH degree. Done: steps, SH degree, and a switch that holds out every 8th image and scores it (off by default). Since 2026-12-22 also the refine interval (Brush's 200 by default). Since 2026-12-23 a trainer and a quality, Fast or High, whose steps follow from the number of photos; steps, SH degree and refine interval are left for Brush by steps.
 - Live progress and preview, cancellation, multiple runs per project. Done: progress and elapsed time, Cancel, the project's runs listed with their score and duration. The snapshots are shown in M4.
 
 **Verify:**

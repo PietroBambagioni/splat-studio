@@ -35,8 +35,8 @@ private func projectWithDataset(_ sandbox: borrowing Sandbox) async throws -> Pr
     return store
 }
 
-private func parameters() -> Brush.Parameters {
-    var parameters = Brush.Parameters()
+private func parameters() -> TrainingParameters {
+    var parameters = TrainingParameters()
     parameters.iterations = 2
     parameters.exportEvery = 1
     parameters.evalSplitEvery = 8
@@ -156,13 +156,13 @@ struct TrainingRunTests {
             exit 0
             """)
 
-        await #expect(throws: BrushError.missingLastExport(step: 2)) {
+        await #expect(throws: TrainingError.missingLastExport(step: 2)) {
             try await store.train(executable: brush, parameters: parameters())
         }
 
         let run = try #require(try store.runs().first?.run)
         #expect(run.status == .failed)
-        #expect(run.error == BrushError.missingLastExport(step: 2).errorDescription)
+        #expect(run.error == TrainingError.missingLastExport(step: 2).errorDescription)
     }
 
     @Test func trainingNeedsADataset() async throws {
@@ -183,7 +183,7 @@ struct TrainingRunTests {
         var invalid = parameters()
         invalid.iterations = 0
 
-        await #expect(throws: BrushError.invalidParameters) {
+        await #expect(throws: TrainingError.invalidParameters) {
             try await store.train(executable: try fakeBrush(in: sandbox.folder), parameters: invalid)
         }
         #expect(try store.runs().isEmpty)
@@ -247,7 +247,7 @@ struct RealTrainingReproCheck {
         let environment = ProcessInfo.processInfo.environment
         let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
         let store = try ProjectStore.open(at: URL(filePath: try #require(environment["STUDIOCORE_TRAIN_PROJECT"])))
-        var parameters = Brush.Parameters()
+        var parameters = TrainingParameters()
         parameters.iterations = Int(environment["STUDIOCORE_TRAIN_STEPS"] ?? "") ?? parameters.iterations
         parameters.evalSplitEvery = 8
 

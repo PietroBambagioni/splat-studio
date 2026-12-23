@@ -31,7 +31,7 @@
 
 /* Begin PBXFileReference section */
 		5A0000000000000000000001 /* SplatStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SplatStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		5A0000000000000000000013 /* brush-cli */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "brush-cli"; path = "../spike/tools/brush-main-d43bd1e/brush-cli"; sourceTree = SOURCE_ROOT; };
+		5A0000000000000000000013 /* brush-cli */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "brush-cli"; path = "../spike/tools/brush-d43bd1e-fast/brush-cli"; sourceTree = SOURCE_ROOT; };
 		5A000000000000000000001A /* dist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../spike/tools/supersplat-v3.10.2/dist"; sourceTree = SOURCE_ROOT; };
 		5A000000000000000000001C /* colmap */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../spike/tools/colmap-4.2.1-splat/colmap"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -88,6 +88,7 @@
 				5A0000000000000000000003 /* Frameworks */,
 				5A0000000000000000000008 /* Resources */,
 				5A0000000000000000000015 /* Copy Trainer */,
+				5A000000000000000000001E /* Build Our Trainer */,
 			);
 			buildRules = (
 			);
@@ -150,6 +151,25 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		5A000000000000000000001E /* Build Our Trainer */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build Our Trainer";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/igs",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/zsh;
+			shellScript = "# Our trainer, from the package in Trainer/: a single program. Without the variables of this build, which are for the app.\nset -e\nenv -i PATH=\"$PATH\" HOME=\"$HOME\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" xcrun swift build -c release --product igs --package-path \"$SRCROOT/../Trainer\"\nmkdir -p \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH\"\ncp -f \"$SRCROOT/../Trainer/.build/release/igs\" \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/igs\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		5A0000000000000000000007 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -170,6 +190,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Splat Studio";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.graphics-design";
@@ -195,6 +216,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Splat Studio";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.graphics-design";

@@ -5,47 +5,44 @@ import Testing
 
 struct BrushTests {
     @Test func argumentsSpellOutEveryParameter() throws {
-        var parameters = Brush.Parameters()
+        var parameters = TrainingParameters()
         parameters.iterations = 7000
         parameters.shDegree = 2
         parameters.seed = 7
         parameters.exportEvery = 1000
         parameters.evalSplitEvery = 8
-        let arguments = try Brush.arguments(
-            dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"), parameters: parameters)
+        let arguments = try parameters.arguments(dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"))
         #expect(arguments == [
             "/data/set", "--total-train-iters", "7000", "--sh-degree", "2", "--seed", "7",
             "--export-every", "1000", "--export-path", "/runs/a", "--eval-every", "7000",
             "--eval-split-every", "8",
         ])
         parameters.evalSplitEvery = nil
-        let noEval = try Brush.arguments(
-            dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"), parameters: parameters)
+        let noEval = try parameters.arguments(dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"))
         #expect(!noEval.contains("--eval-split-every"))
         #expect(!noEval.contains("--refine-every"))  // Brush's own default
         parameters.refineEvery = 1000
-        let refined = try Brush.arguments(
-            dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"), parameters: parameters)
+        let refined = try parameters.arguments(dataset: URL(filePath: "/data/set"), output: URL(filePath: "/runs/a"))
         #expect(refined.suffix(2) == ["--refine-every", "1000"])
     }
 
     @Test func runsSavedBeforeRefineEveryStillDecode() throws {
         let saved = #"{"exportEvery": 1000, "iterations": 30000, "seed": 42, "shDegree": 3}"#
-        let parameters = try JSONDecoder().decode(Brush.Parameters.self, from: Data(saved.utf8))
+        let parameters = try JSONDecoder().decode(TrainingParameters.self, from: Data(saved.utf8))
         #expect(parameters.refineEvery == nil)
         #expect(parameters.iterations == 30000)
     }
 
     @Test func invalidParametersThrow() {
-        let cases: [(inout Brush.Parameters) -> Void] = [
+        let cases: [(inout TrainingParameters) -> Void] = [
             { $0.iterations = 0 }, { $0.shDegree = 4 }, { $0.shDegree = -1 }, { $0.exportEvery = 0 },
             { $0.evalSplitEvery = 1 }, { $0.refineEvery = 0 },
         ]
         for change in cases {
-            var parameters = Brush.Parameters()
+            var parameters = TrainingParameters()
             change(&parameters)
-            #expect(throws: BrushError.invalidParameters) {
-                try Brush.arguments(dataset: URL(filePath: "/d"), output: URL(filePath: "/o"), parameters: parameters)
+            #expect(throws: TrainingError.invalidParameters) {
+                try parameters.arguments(dataset: URL(filePath: "/d"), output: URL(filePath: "/o"))
             }
         }
     }
@@ -82,13 +79,13 @@ struct RealBrushCheck {
         let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
         let dataset = URL(filePath: try #require(environment["STUDIOCORE_BRUSH_DATASET"]))
         let sandbox = try Sandbox()
-        var parameters = Brush.Parameters()
+        var parameters = TrainingParameters()
         parameters.iterations = 300
         parameters.exportEvery = 100
         parameters.evalSplitEvery = 8
 
         let fractions = Mutex<[Double]>([])
-        let evaluations = try await Brush.train(
+        let evaluations = try await Trainer.run(
             executable: executable, dataset: dataset, output: sandbox.folder, parameters: parameters,
             progress: StepReporter { stage, fraction in
                 if stage == "Training", let fraction { fractions.withLock { $0.append(fraction) } }
@@ -110,7 +107,7 @@ struct RealBrushCheck {
     }
 }
 
-/// M3 check: training through `Brush.train` reproduces the M0 spike's score on truck. `PLAN.md`,
+/// M3 check: training through `Trainer.run` reproduces the M0 spike's score on truck. `PLAN.md`,
 /// M0 table: Brush `main` d43bd1e, 30k steps, every 8th image held out, seed 42 scored 26.177 dB
 /// (seed 7: 26.202) with `spike/scripts/eval_renders.py`, which averages per-image PSNR as Brush
 /// does, on 8-bit renders. About 25 minutes on AC power.
@@ -124,12 +121,12 @@ struct RealBrushSpikeCheck {
         let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
         let dataset = URL(filePath: try #require(environment["STUDIOCORE_BRUSH_TRUCK"]))
         let sandbox = try Sandbox()
-        var parameters = Brush.Parameters()
+        var parameters = TrainingParameters()
         parameters.evalSplitEvery = 8
 
         let clock = ContinuousClock()
         let start = clock.now
-        let evaluations = try await Brush.train(
+        let evaluations = try await Trainer.run(
             executable: executable, dataset: dataset, output: sandbox.folder, parameters: parameters, progress: .ignored)
         print("brush truck: \(clock.now - start), \(evaluations)")
         let evaluation = try #require(evaluations.last)
@@ -145,12 +142,12 @@ extension RealBrushCheck {
         let executable = URL(filePath: try #require(environment["STUDIOCORE_BRUSH"]))
         let dataset = URL(filePath: try #require(environment["STUDIOCORE_BRUSH_DATASET"]))
         let sandbox = try Sandbox()
-        var parameters = Brush.Parameters()
+        var parameters = TrainingParameters()
         parameters.iterations = 30_000
 
         let training = Mutex(false)
         let run = Task {
-            try await Brush.train(
+            try await Trainer.run(
                 executable: executable, dataset: dataset, output: sandbox.folder, parameters: parameters,
                 progress: StepReporter { stage, fraction in
                     if stage == "Training", (fraction ?? 0) > 0 { training.withLock { $0 = true } }
