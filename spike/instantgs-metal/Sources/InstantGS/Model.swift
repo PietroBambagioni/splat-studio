@@ -76,7 +76,10 @@ final class Splats: @unchecked Sendable {
     }
 
     func clearMoments(at iteration: Int) {
-        for buffer in first + second { memset(buffer.buffer.contents(), 0, buffer.buffer.length / capacity * count) }
+        for (buffer, width) in zip(first + second, Self.widths + Self.secondWidths) {
+            nonisolated(unsafe) let values = buffer.values.baseAddress!
+            parallel(count) { memset(values + $0.lowerBound * width, 0, 4 * width * $0.count) }
+        }
         for i in 0..<count { momentStart[i] = Int32(iteration) }
     }
 

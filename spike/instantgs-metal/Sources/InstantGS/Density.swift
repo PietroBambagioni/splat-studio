@@ -9,10 +9,10 @@ struct DensityControl {
     /// Iteration of the last event that cleared all the moments.
     var momentsCleared = 0
 
-    enum Origin { case kept, copy, child(cell: SIMD3<Int32>, parts: SIMD3<Int32>), half(sign: Float) }
-    struct Row { var source: Int32; var origin: Origin }
+    enum Origin: Sendable { case kept, copy, child(cell: SIMD3<Int32>, parts: SIMD3<Int32>), half(sign: Float) }
+    struct Row: Sendable { var source: Int32; var origin: Origin }
 
-    struct Outcome { var before = 0, after = 0, clones = 0, children = 0, parents = 0, pruned = 0 }
+    struct Outcome: Sendable { var before = 0, after = 0, clones = 0, children = 0, parents = 0, pruned = 0 }
 
     static func sigmoid(_ x: Float) -> Float { 1 / (1 + exp(-x)) }
     static func logit(_ p: Float) -> Float { log(p / (1 - p)) }
@@ -26,7 +26,7 @@ struct DensityControl {
             let rows = structureRows(current, iteration: iteration, &outcome)
             try gather(rows, from: current, to: other, keepsHistory: false, iteration: iteration, reorder: true)
             swap(&current, &other)
-            for i in 0..<current.count { current[.opacity][i] = Self.logit(min(Self.sigmoid(current[.opacity][i]), 0.8)) }
+            Self.changeOpacities(current) { min($0, 0.8) }
             momentsCleared = iteration
         case .split:
             let rows = splitRows(current, gated: step.prunes, &outcome)
@@ -38,13 +38,16 @@ struct DensityControl {
         case .none: break
         }
         if step.fadesOpacity {
-            for i in 0..<current.count { current[.opacity][i] = Self.logit(Self.sigmoid(current[.opacity][i]) * 0.9) }
+            Self.changeOpacities(current) { $0 * 0.9 }
             current.clearMoments(at: iteration)
             momentsCleared = iteration
         }
         if step.prunes {
-            let least = Float(recipe.pruneMinimumOpacity), opacities = current[.opacity]
-            let rows = (0..<current.count).filter { Self.sigmoid(opacities[$0]) >= least }.map { Row(source: Int32($0), origin: .kept) }
+            let least = Float(recipe.pruneMinimumOpacity), kept = current
+            let rows: [Row] = collected(current.count) { range, rows in
+                let opacities = kept[.opacity]
+                for i in range where Self.sigmoid(opacities[i]) >= least { rows.append(Row(source: Int32(i), origin: .kept)) }
+            }
             if rows.count < current.count {
                 outcome.pruned += current.count - rows.count
                 try gather(rows, from: current, to: other, keepsHistory: true, iteration: iteration, reorder: false)
@@ -55,40 +58,54 @@ struct DensityControl {
         return (current, outcome)
     }
 
+    private static func changeOpacities(_ splats: Splats, _ change: @Sendable (Float) -> Float) {
+        parallel(splats.count) { range in
+            let opacities = splats[.opacity]
+            for i in range { opacities[i] = logit(change(sigmoid(opacities[i]))) }
+        }
+    }
+
     // MARK: Splits along a grid, where the photos have more detail than the splat
 
     private func structureRows(_ splats: Splats, iteration: Int, _ outcome: inout Outcome) -> [Row] {
         let count = splats.count, dense = 0.001 * extent, leastOpacity = Float(recipe.pruneMinimumOpacity)
-        var clones = [Bool](repeating: false, count: count), splits = clones, prunes = clones, safe = clones
-        for i in 0..<count {
+        struct Fate { var clones = false, splits = false, prunes = false, safe = false }
+        var fates: [Fate] = collected(count) { range, fates in for i in range {
             let s = splats.statistics.values[i], d = splats.details.values[i]
             let gradient = s.views > 0 ? s.gradient / Float(s.views) : 0, absolute = s.views > 0 ? s.absolute / Float(s.views) : 0
             let high = d.views > 0 ? Float(d.high) / Float(d.views) : 0, low = d.views > 0 ? Float(d.low) / Float(d.views) : 0
             let wantsDetail = high > 0.8 && gradient >= 1e-5
             let scales = splats[.scale], largest = exp(max(scales[3 * i], scales[3 * i + 1], scales[3 * i + 2])), counted = d.views > 0
-            clones[i] = counted && largest <= dense && (wantsDetail || gradient >= 0.0002)
-            splits[i] = counted && largest > dense && (wantsDetail || absolute >= 0.0002)
-            prunes[i] = low > 0.8 || s.seen & 1 == 0
-            safe[i] = wantsDetail || clones[i] || splits[i]
-        }
+            let clones = counted && largest <= dense && (wantsDetail || gradient >= 0.0002), splits = counted && largest > dense && (wantsDetail || absolute >= 0.0002)
+            fates.append(Fate(clones: clones, splits: splits, prunes: low > 0.8 || s.seen & 1 == 0, safe: wantsDetail || clones || splits))
+        } }
         // The splats whose loss is least curved in their opacity: Adam's second moment stands for the curvature.
         let budget = min(Int(Double(count) * recipe.prunedFraction), count - 1), beta = Float(recipe.beta2)
-        var scores: [(Float, Int32)] = []
-        for i in 0..<count where !prunes[i] && !safe[i] {
+        let known = fates, cleared = momentsCleared
+        let scores: [(Float, Int32)] = collected(count) { range, scores in for i in range where !known[i].prunes && !known[i].safe {
             let opacity = Self.sigmoid(splats[.opacity][i])
-            let steps = max(iteration - max(Int(splats.momentStart[i]), momentsCleared), 1)
+            let steps = max(iteration - max(Int(splats.momentStart[i]), cleared), 1)
             let moment = splats.second[Splats.Group.opacity.rawValue].values[i] / (1 - pow(beta, Float(steps)))
             if opacity >= leastOpacity && moment > 0 { scores.append((moment / max((1 - opacity) * (1 - opacity), 1e-6), Int32(i))) }
+        } }
+        var left = max(0, min(budget, scores.count - 1))
+        if left > 0 {
+            var values = scores.map(\.0)
+            let limit = select(&values, rank: left - 1)
+            // All those below the limit, then as many of those on it as there is still room for.
+            for (score, i) in scores where score < limit { fates[Int(i)].prunes = true; left -= 1 }
+            for (score, i) in scores where score == limit && left > 0 { fates[Int(i)].prunes = true; left -= 1 }
         }
-        scores.sort { $0.0 < $1.0 }
-        for (_, i) in scores.prefix(max(0, min(budget, scores.count - 1))) { prunes[Int(i)] = true }
 
-        var rows: [Row] = []
-        rows.reserveCapacity(count * 2)
-        for i in 0..<count {
+        let decided = fates
+        let results: [(rows: [Row], outcome: Outcome)] = collected(count, grain: 65536) { range, results in
+          var rows: [Row] = [], outcome = Outcome()
+          rows.reserveCapacity(range.count * 2)
+          for i in range {
+            let fate = decided[i]
             let opaque = Self.sigmoid(splats[.opacity][i]) >= leastOpacity
             var hasChildren = false
-            if splits[i] {
+            if fate.splits {
                 let d = splats.details.values[i], parts = SIMD3<Int32>(Int32(max(d.split.0, 1)), Int32(max(d.split.1, 1)), Int32(max(d.split.2, 1)))
                 let keep = Self.partsWithError(
                     UnsafeBufferPointer(rebasing: splats.probes.values[27 * i..<27 * i + 27]), UnsafeBufferPointer(rebasing: splats.probeLoss.values[27 * i..<27 * i + 27]))
@@ -99,13 +116,15 @@ struct DensityControl {
                 }
                 if hasChildren { outcome.parents += 1 }
             }
-            if opaque && !prunes[i] && !hasChildren { rows.append(Row(source: Int32(i), origin: .kept)) } else if !hasChildren { outcome.pruned += 1 }
-            if clones[i] {
+            if opaque && !fate.prunes && !hasChildren { rows.append(Row(source: Int32(i), origin: .kept)) } else if !hasChildren { outcome.pruned += 1 }
+            if fate.clones {
                 outcome.clones += 1
                 if opaque { rows.append(Row(source: Int32(i), origin: .copy)) }
             }
+          }
+          results.append((rows, outcome))
         }
-        return rows
+        return Self.joined(results, &outcome)
     }
 
     /// Which of the 27 parts of a splat are worth a child: seen with fine detail, and with an error close to the mean or above.
@@ -132,31 +151,41 @@ struct DensityControl {
     // MARK: Splits in two along the longest axis, where the gradients of the pixels disagree
 
     private func splitRows(_ splats: Splats, gated: Bool, _ outcome: inout Outcome) -> [Row] {
-        var rows: [Row] = []
-        rows.reserveCapacity(splats.count * 5 / 4)
-        let least = Float(recipe.splitMinimumOpacity), fade = Float(recipe.splitOpacity)
-        let scores = (0..<splats.count).map { i -> Float in
+        let least = Float(recipe.splitMinimumOpacity), fade = Float(recipe.splitOpacity), leastSplit = gated ? Float(recipe.pruneMinimumOpacity) : 0
+        @Sendable func score(_ i: Int) -> Float {
             let s = splats.statistics.values[i]
             let gradient = s.views > 0 ? s.gradient / Float(s.views) : 0, absolute = s.views > 0 ? s.absolute / Float(s.views) : 0
             let agreement = min(1, max(0, (gradient + 1e-8) / (absolute + 1e-8)))
             return absolute * (0.8 + 25 * pow(1 - agreement, 15))
         }
         var threshold = Float(recipe.splitThreshold)
-        let room = max(0, recipe.maximumSplats - splats.count), wanted = scores.filter { $0 >= threshold }
-        if wanted.count > room { threshold = room == 0 ? .infinity : wanted.sorted(by: >)[room - 1] }
-        for i in 0..<splats.count {
-            let opacity = Self.sigmoid(splats[.opacity][i])
-            let splits = scores[i] >= threshold
-                && (!gated || opacity * fade >= Float(recipe.pruneMinimumOpacity))
-            if splits {
-                outcome.parents += 1
-                outcome.children += 2
-                if opacity * fade >= least { rows += [Row(source: Int32(i), origin: .half(sign: 1)), Row(source: Int32(i), origin: .half(sign: -1))] }
-            } else if opacity >= least {
-                rows.append(Row(source: Int32(i), origin: .kept))
-            } else { outcome.pruned += 1 }
+        let room = max(0, recipe.maximumSplats - splats.count), first = threshold
+        var wanted: [Float] = collected(splats.count) { range, scores in for i in range { let s = score(i); if s >= first { scores.append(s) } } }
+        if wanted.count > room { threshold = room == 0 ? .infinity : select(&wanted, rank: wanted.count - room) }
+        let last = threshold
+        let results: [(rows: [Row], outcome: Outcome)] = collected(splats.count, grain: 65536) { range, results in
+            var rows: [Row] = [], part = Outcome()
+            rows.reserveCapacity(range.count * 2)
+            for i in range {
+                let opacity = Self.sigmoid(splats[.opacity][i])
+                if score(i) >= last && (!gated || opacity * fade >= leastSplit) {
+                    part.parents += 1
+                    part.children += 2
+                    if opacity * fade >= least { for sign in [Float(1), -1] { rows.append(Row(source: Int32(i), origin: .half(sign: sign))) } }
+                } else if opacity >= least {
+                    rows.append(Row(source: Int32(i), origin: .kept))
+                } else { part.pruned += 1 }
+            }
+            results.append((rows, part))
         }
-        return rows
+        return Self.joined(results, &outcome)
+    }
+
+    private static func joined(_ results: [(rows: [Row], outcome: Outcome)], _ outcome: inout Outcome) -> [Row] {
+        for part in results.map(\.outcome) {
+            outcome.clones += part.clones; outcome.children += part.children; outcome.parents += part.parents; outcome.pruned += part.pruned
+        }
+        return collected(results.count, grain: 1) { range, rows in for i in range { rows = results[i].rows } }
     }
 
     // MARK: Moving the rows

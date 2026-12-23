@@ -80,6 +80,43 @@ func meanSquaredNeighbourDistance(_ points: [SIMD3<Float>]) -> [Float] {
     return result
 }
 
+/// What `body` appends for the ranges that cover 0..<count, in their order, found on all cores.
+func collected<T: Sendable>(_ count: Int, grain: Int = 16384, _ body: @Sendable (Range<Int>, inout [T]) -> Void) -> [T] {
+    var parts = [[T]](repeating: [], count: (count + grain - 1) / grain)
+    parts.withUnsafeMutableBufferPointer { parts in
+        nonisolated(unsafe) let parts = parts
+        parallel(count, grain: grain) { body($0, &parts[$0.lowerBound / grain]) }
+    }
+    var starts = [0]
+    for part in parts { starts.append(starts.last! + part.count) }
+    let offsets = starts, pieces = parts
+    return [T](unsafeUninitializedCapacity: offsets.last!) { buffer, count in
+        nonisolated(unsafe) let buffer = buffer
+        parallel(pieces.count, grain: 1) { range in
+            for i in range where !pieces[i].isEmpty { (buffer.baseAddress! + offsets[i]).initialize(from: pieces[i], count: pieces[i].count) }
+        }
+        count = offsets.last!
+    }
+}
+
+/// The value that would be at `rank` with the values in rising order; it moves them.
+func select(_ values: inout [Float], rank: Int) -> Float {
+    values.withUnsafeMutableBufferPointer { v in
+        var low = 0, high = v.count - 1
+        while low < high {
+            let pivot = v[(low + high) / 2]
+            var i = low, j = high
+            while i <= j {
+                while v[i] < pivot { i += 1 }
+                while v[j] > pivot { j -= 1 }
+                if i <= j { v.swapAt(i, j); i += 1; j -= 1 }
+            }
+            if rank <= j { high = j } else if rank >= i { low = i } else { break }
+        }
+        return v[rank]
+    }
+}
+
 /// Runs `body` on ranges that cover 0..<count, on all cores.
 func parallel(_ count: Int, grain: Int = 8192, _ body: @Sendable (Range<Int>) -> Void) {
     let pieces = (count + grain - 1) / grain
