@@ -16,6 +16,10 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-23: Experiments and build products of the new trainers deleted
+**Status:** asked by Pietro (the project folder took 106 GB)
+**Decision:** deleted from the worktree of the InstantGS experiment its training runs (30 GB; their scores are in the entries of today), except the best model of each scene: `2065_v_x5`, `2006_eb_x3`, `truck_v_x3` in `spike/runs/instantgs`. Deleted the builds of that worktree and the source tree that `spike/brush/build.sh` leaves next to `brush-cli` (4.5 GB each time): the app needs only the program. The disk gained 55 GB.
+
 ## 2026-12-23: Two trainers in the app, ours and the changed Brush, with a quality instead of steps
 **Status:** decided by Pietro (option A of the proposal), after looking at two models of our trainer in SuperSplat
 **Context:** our trainer is ready (entry of the same day on InstantGS), and the entry below says that both new trainers go in together.
