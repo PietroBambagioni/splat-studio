@@ -53,6 +53,26 @@ struct SmallRandom: RandomNumberGenerator {
     }
 }
 
+@Suite struct PhotoStreamTests {
+    /// Photos of 1 to 4 pixels that say which one they are, in more steps than the stream keeps.
+    private func photo(_ i: Int) -> Photo { Photo(width: i + 1, height: 1, pixels: Array(repeating: SIMD4(UInt8(i), 0, 0, 255), count: i + 1)) }
+
+    @Test func eachStepFindsItsPhotos() throws {
+        let steps = (0..<20).map { [$0 % 4, ($0 + 1) % 4] }, stream = try PhotoStream(Pipeline(), steps: steps, sizes: [1, 2, 3, 4], ahead: 4) { photo($0) }
+        for (k, step) in steps.enumerated() {
+            let (photos, starts) = try stream.take(k), pixels = photos.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: 8)
+            for (i, start) in zip(step, starts) { #expect((0...i).allSatisfy { pixels[Int(start) + $0].x == UInt8(i) }) }
+            stream.finished(k)
+        }
+    }
+
+    @Test func aPhotoThatCannotBeReadStopsTheTraining() throws {
+        struct Unreadable: Error {}
+        let stream = try PhotoStream(Pipeline(), steps: [[0], [1]], sizes: [1, 2]) { i in if i == 1 { throw Unreadable() }; return photo(i) }
+        #expect(throws: Unreadable.self) { _ = try stream.take(1) }
+    }
+}
+
 @Suite struct GeometryTests {
     @Test func neighboursAreTheNearestThree() {
         var random = SmallRandom(state: 1)
@@ -239,6 +259,21 @@ struct SmallRandom: RandomNumberGenerator {
             } }
             #expect(worst < 0.006, "view \(v)")  // One splat at the threshold of 1/256 may be on either side.
         }
+    }
+
+    /// More splats in view than there is memory for: the step says so, and leaves the model as it is.
+    @Test func aStepWithoutRoomChangesNothing() throws {
+        let scene = try Scene(), start = (0..<180).map { scene.splats[.position][$0] }, commands = scene.pipeline.queue.makeCommandBuffer()!
+        let counters = try scene.pipeline.buffer(4 * Pipeline.counterWords)
+        let small = Renderer(scene.pipeline, try Workspace(scene.pipeline, splats: 50, slots: 120, pairs: 1 << 20, pixels: 2 * Self.width * Self.height, tiles: 4096))
+        var u = scene.uniforms
+        u.rateMean = 1
+        try small.encode(commands, scene.splats, scene.views, u, counters: counters, targets: scene.targets)
+        commands.commit()
+        commands.waitUntilCompleted()
+        let words = counters.contents().bindMemory(to: UInt32.self, capacity: Pipeline.counterWords)
+        #expect(words[7] == 1 && words[0] > 50)
+        #expect((0..<180).map { scene.splats[.position][$0] } == start)
     }
 
     /// A splat at 0.1 from the first camera: viewers draw it, so training for them must see it.

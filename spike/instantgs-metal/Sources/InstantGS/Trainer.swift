@@ -27,7 +27,7 @@ struct Uniforms {
     var scalePenalty: Float = 0, scaleRate: Float = 0, opacityRate: Float = 0, extra: Float = 0
     var beta1: Float = 0, beta2: Float = 0, epsilon: Float = 1e-8, inverseRoot2: Float = 1
     var rateMean: Float = 0, rateScale: Float = 0, rateRotation: Float = 0, rateOpacity: Float = 0
-    var rateBase: Float = 0, rateRest: Float = 0, padding = SIMD2<Float>()
+    var rateBase: Float = 0, rateRest: Float = 0, room: UInt32 = 0, padding: Float = 0
     var background = SIMD4<Float>()
 }
 
@@ -71,17 +71,18 @@ final class Pipeline {
     }
 }
 
-/// Buffers for the splats in view and the images of a step; they only grow.
+/// Buffers for the splats in view and the images of a step.
 final class Workspace {
     var projected, depths, slots, covariances, gradients, pairs, sorted, tileCounts, tileStarts, cursors, useful, image, derivatives, loss: any MTLBuffer
-    let pairCapacity: Int
+    /// How many splats can be in view, summed over the views of a step, and on how many tiles.
+    let room, pairCapacity: Int
 
-    /// `splats`: how many can be in view, summed over the views of a step.
-    init(_ pipeline: Pipeline, splats: Int, pairs capacity: Int, pixels: Int, tiles: Int) throws {
-        pairCapacity = capacity
+    /// `slots`: splats times views, whether in view or not.
+    init(_ pipeline: Pipeline, splats: Int, slots slotCount: Int? = nil, pairs capacity: Int, pixels: Int, tiles: Int) throws {
+        (room, pairCapacity) = (splats, capacity)
         projected = try pipeline.buffer(36 * splats)
         depths = try pipeline.buffer(8 * splats)
-        slots = try pipeline.buffer(4 * splats)
+        slots = try pipeline.buffer(4 * (slotCount ?? splats))
         covariances = try pipeline.buffer(12 * splats)
         gradients = try pipeline.buffer(48 * splats)
         pairs = try pipeline.buffer(8 * capacity)
@@ -115,7 +116,7 @@ final class Renderer {
                 targets: Targets? = nil, averages: (any MTLBuffer)? = nil, keep: Float = 0, statistics: Bool = false) throws {
         var u = uniforms
         let tile = Self.tile(width: Int(u.width)), w = workspace
-        (u.count, u.views) = (UInt32(splats.count), UInt32(views.count))
+        (u.count, u.views, u.room) = (UInt32(splats.count), UInt32(views.count), UInt32(w.room))
         (u.tilesWide, u.tilesHigh) = ((u.width + UInt32(tile) - 1) / UInt32(tile), (u.height + UInt32(tile) - 1) / UInt32(tile))
         let tiles = Int(u.tilesWide * u.tilesHigh) * views.count, grid = MTLSize(width: Int(u.tilesWide), height: Int(u.tilesHigh), depth: views.count)
         let quads = MTLSize(width: tile * tile / 4, height: 1, depth: 1), pixels = MTLSize(width: Int(u.width), height: Int(u.height), depth: views.count)
@@ -145,6 +146,7 @@ final class Renderer {
         var tileCount = UInt32(tiles), capacity = UInt32(w.pairCapacity)
         encoder.setBytes(&tileCount, length: 4, index: 3)
         encoder.setBytes(&capacity, length: 4, index: 4)
+        encoder.setBytes(&u.room, length: 4, index: 5)
         let workers = min(1024, offsets.maxTotalThreadsPerThreadgroup)
         encoder.setThreadgroupMemoryLength(12 * workers, index: 0)
         encoder.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: workers, height: 1, depth: 1))
@@ -226,11 +228,16 @@ public final class Trainer {
     private var spare: Splats
     private let plan: [Recipe.Step]
     private var batches: [[Int]] = []
-    private var levels: [(photos: any MTLBuffer, width: [Int], height: [Int], starts: [UInt32])] = []
+    /// The photos at full size and at each reduction. Those at full size stay on disk, and `stream` reads them.
+    private var levels: [(photos: (any MTLBuffer)?, width: [Int], height: [Int], starts: [UInt32])] = []
+    private var stream: PhotoStream?
+    private let buffers: (slots: Int, pixels: Int, tiles: Int)
+    /// The most splats that a view of the last steps had, and the most pairs of a step.
+    private var inView = 0, pairs = 0
     private var detail: [Int: (buffer: any MTLBuffer, starts: [UInt32])] = [:]
 
     /// Reads the photos and prepares the first splats.
-    public init(dataset: Dataset, recipe: Recipe, seed: UInt64 = 42, pairs: Int = 64 << 20) throws {
+    public init(dataset: Dataset, recipe: Recipe, seed: UInt64 = 42) throws {
         // The splits on a grid may go a little over the limit of the recipe.
         let capacity = max(dataset.points.count + 1536, recipe.maximumSplats < 4_000_000 ? recipe.maximumSplats * 11 / 10 : 4_000_000)
         let start = ContinuousClock.now
@@ -249,7 +256,8 @@ public final class Trainer {
             pixels = max(pixels, w * h * views)
             tiles = max(tiles, (w / tile + 2) * (h / tile + 2) * views)
         }
-        renderer = Renderer(pipeline, try Workspace(pipeline, splats: capacity * mostViews, pairs: pairs, pixels: pixels, tiles: tiles))
+        buffers = (capacity * mostViews, pixels, tiles)
+        renderer = Renderer(pipeline, try Workspace(pipeline, splats: capacity, slots: buffers.slots, pairs: 32 << 20, pixels: pixels, tiles: tiles))
         drawBatches(seed: seed)
         try loadPhotos()
         let order = Splats.mortonOrder({ dataset.points[$0] }, count: dataset.points.count)
@@ -297,22 +305,24 @@ public final class Trainer {
         // The maps of detail that density control will ask for: photo and reduction.
         var wanted = Set<SIMD2<Int>>()
         for (iteration, step) in plan.enumerated() where step.collectsDetail && iteration > 0 { for view in batches[iteration] { wanted.insert(SIMD2(view, step.reduction)) } }
-        // Each photo goes straight to its place in the memory of the GPU: a second copy of a long video would be several gigabytes.
+        // Each photo goes straight to its place in the memory of the GPU: a second copy of a long video would be gigabytes.
         for factor in factors {
             let sizes = cameras.map { Photo.size($0.width, $0.height, reducedBy: factor) }
             var starts: [UInt32] = [], total = 0
             for size in sizes { starts.append(UInt32(total)); total += size.width * size.height }
-            levels.append((try pipeline.buffer(4 * total), sizes.map(\.width), sizes.map(\.height), starts))
+            levels.append((factor == 1 ? nil : try pipeline.buffer(4 * total), sizes.map(\.width), sizes.map(\.height), starts))
         }
         nonisolated(unsafe) var maps: [SIMD2<Int>: [Float]] = [:], failure: (any Error)?
-        nonisolated(unsafe) let places = levels.map { (memory: $0.photos.contents(), starts: $0.starts) }
+        nonisolated(unsafe) let places = levels.map { (memory: $0.photos?.contents(), starts: $0.starts) }
         let lock = NSLock(), dataset = dataset, needed = wanted
         DispatchQueue.concurrentPerform(iterations: cameras.count) { i in
             do {
                 let full = try dataset.photo(cameras[i])
                 for (level, factor) in factors.enumerated() {
                     let photo = level == 0 ? full : full.reduced(by: factor)
-                    photo.pixels.withUnsafeBytes { (places[level].memory + 4 * Int(places[level].starts[i])).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+                    if let memory = places[level].memory {
+                        photo.pixels.withUnsafeBytes { (memory + 4 * Int(places[level].starts[i])).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+                    }
                     if needed.contains(SIMD2(i, level)) {
                         let map = StructureTensor.detail(of: photo)
                         lock.withLock { maps[SIMD2(i, level)] = map }
@@ -321,6 +331,8 @@ public final class Trainer {
             } catch { lock.withLock { failure = error } }
         }
         if let failure { throw failure }
+        let full = plan.indices.filter { !batches[$0].isEmpty && plan[$0].reduction == 0 }.map { batches[$0] }
+        stream = try PhotoStream(pipeline, steps: full, sizes: cameras.map { $0.width * $0.height }) { try dataset.photo(cameras[$0]) }
         for (iteration, step) in plan.enumerated() where step.collectsDetail && iteration > 0 {
             let parts = batches[iteration].map { maps[SIMD2($0, step.reduction)]! }, buffer = try pipeline.buffer(4 * parts.reduce(0) { $0 + $1.count })
             var starts: [UInt32] = [], total = 0
@@ -352,13 +364,21 @@ public final class Trainer {
         return u
     }
 
+    /// Larger buffers, for steps of `views`. Only while the GPU has nothing to do.
+    private func makeRoom(views: Int) throws {
+        let now = renderer.workspace
+        renderer = Renderer(pipeline, try Workspace(
+            pipeline, splats: max(now.room, inView * views * 5 / 4), slots: buffers.slots, pairs: max(now.pairCapacity, pairs * 5 / 4), pixels: buffers.pixels, tiles: buffers.tiles))
+    }
+
     /// Runs all the steps. `lastStep` stops earlier, for tests.
     public func train(lastStep: Int? = nil) throws {
         let start = ContinuousClock.now, last = min(lastStep ?? .max, recipe.iterations - 1)
         var control = DensityControl(recipe: recipe, extent: dataset.extent), averages: (any MTLBuffer)?
         let counters = try (0..<Pipeline.framesInFlight).map { _ in try pipeline.buffer(4 * Pipeline.counterWords) }
-        var pending: [(commands: any MTLCommandBuffer, counters: any MTLBuffer)] = []
-        func finish(_ item: (commands: any MTLCommandBuffer, counters: any MTLBuffer)) throws {
+        typealias Sent = (commands: any MTLCommandBuffer, counters: any MTLBuffer, views: Int, full: Int?)
+        var pending: [Sent] = [], fullSteps = 0
+        func finish(_ item: Sent) throws {
             let wait = ContinuousClock.now
             item.commands.waitUntilCompleted()
             report.waiting += seconds(since: wait)
@@ -369,13 +389,29 @@ public final class Trainer {
             report.longestTile = max(report.longestTile, Int(words[2]))
             report.droppedPairs += Int(words[3])
             if words[7] != 0 { report.skippedSteps += 1 }
+            // A tenth more than the fullest view: the next one may be fuller.
+            inView = max(inView, Int(words[0]) * 11 / 10 / item.views)
+            pairs = max(pairs, Int(words[1]) * 11 / 10)
+            if let full = item.full { stream?.finished(full) }
         }
         for iteration in 1...last {
             let step = plan[iteration], batch = batches[iteration], level = levels[step.reduction]
             if pending.count == Pipeline.framesInFlight { try finish(pending.removeFirst()) }
+            if inView * batch.count > renderer.workspace.room || pairs > renderer.workspace.pairCapacity {
+                while !pending.isEmpty { try finish(pending.removeFirst()) }
+                try makeRoom(views: batch.count)
+            }
             let width = level.width[batch[0]], height = level.height[batch[0]]
             let views = batch.map { ViewData(dataset.training[$0], width: width, height: height) }
-            var targets = Targets(photos: level.photos, starts: batch.map { level.starts[$0] })
+            var targets: Targets, full: Int?
+            if let photos = level.photos {
+                targets = Targets(photos: photos, starts: batch.map { level.starts[$0] })
+            } else {
+                full = fullSteps
+                fullSteps += 1
+                let (photos, starts) = try stream!.take(full!)
+                targets = Targets(photos: photos, starts: starts)
+            }
             if let map = detail.removeValue(forKey: iteration) { (targets.detail, targets.detailStarts) = (map.buffer, map.starts) }
             guard let commands = pipeline.queue.makeCommandBuffer() else { throw TrainingError.gpu("no command buffer") }
             let used = counters[iteration % Pipeline.framesInFlight]
@@ -383,7 +419,7 @@ public final class Trainer {
                 commands, splats, views, uniforms(iteration, step, width: width, height: height), counters: used, targets: targets,
                 averages: averages, keep: Float(recipe.averageKeep), statistics: step.collectsGradients)
             commands.commit()
-            pending.append((commands, used))
+            pending.append((commands, used, batch.count, full))
             report.views += batch.count
             if step.changesModel || step.startsAverage || iteration % 200 == 0 {
                 while !pending.isEmpty { try finish(pending.removeFirst()) }
@@ -391,7 +427,8 @@ public final class Trainer {
                 if step.changesModel {
                     let result = try control.run(step, iteration: iteration, splats, spare: spare)
                     if result.splats !== splats { spare = splats; splats = result.splats }
-                    let o = result.outcome
+                    let o = result.outcome, growth = Double(o.after) / Double(o.before)
+                    if step.density != .none { (inView, pairs) = (Int(Double(inView) * growth), Int(Double(pairs) * growth)) }
                     log(String(format: "%5d  %6.1f s  %9d splats  %@ +%d clones, %d parents -> %d children, -%d", iteration, seconds(since: start), o.after,
                                "\(step.density)\(step.fadesOpacity ? " fade" : "")\(step.prunes ? " prune" : ""):", o.clones, o.parents, o.children, o.pruned))
                 } else { log(String(format: "%5d  %6.1f s  %9d splats", iteration, seconds(since: start), splats.count)) }

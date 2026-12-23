@@ -39,7 +39,9 @@ struct Uniforms {
     float scalePenalty, scaleRate, opacityRate, extra;
     float beta1, beta2, epsilon, inverseRoot2;  // inverseRoot2 = 1 / sqrt(1 - beta2^step)
     float rateMean, rateScale, rateRotation, rateOpacity;  // divided by 1 - beta1^step
-    float rateBase, rateRest, padding0, padding1;
+    float rateBase, rateRest;
+    uint room;  // splats in view that there is memory for
+    float padding0;
     float4 background;
 };
 
@@ -199,6 +201,7 @@ kernel void project(device const packed_float3* positions [[buffer(0)]], device 
         atomic_fetch_add_explicit(&counters[8 + viewIndex], total, memory_order_relaxed);
     }
     const uint slot = simd_broadcast_first(start) + before;
+    visible = visible && slot < u.room;
     slots[viewIndex * u.count + index] = visible ? slot : NONE;
     if (!visible) return;
 
@@ -225,7 +228,7 @@ kernel void project(device const packed_float3* positions [[buffer(0)]], device 
 // Start of each tile's list, in one threadgroup. Also the indirect arguments of the kernels that visit the splats in view.
 kernel void offsets(device uint* tileCounts [[buffer(0)]], device uint* tileStarts [[buffer(1)]],
                     device uint* counters [[buffer(2)]], constant uint& tiles [[buffer(3)]], constant uint& capacity [[buffer(4)]],
-                    threadgroup uint* sums [[threadgroup(0)]],
+                    constant uint& room [[buffer(5)]], threadgroup uint* sums [[threadgroup(0)]],
                     uint worker [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]) {
     const uint share = (tiles + threads - 1) / threads, first = min(worker * share, tiles), last = min(first + share, tiles);
     uint sum = 0, longest = 0, dropped = 0;
@@ -247,7 +250,7 @@ kernel void offsets(device uint* tileCounts [[buffer(0)]], device uint* tileStar
             top = max(top, sums[threads + i]);
             lost += sums[2 * threads + i];
         }
-        const bool fits = running <= capacity;
+        const bool fits = running <= capacity && counters[0] <= room;
         counters[1] = running; counters[2] = top; counters[3] = lost;
         counters[4] = fits ? (counters[0] + 63) / 64 : 0; counters[5] = 1; counters[6] = 1;
         counters[7] = fits ? 0 : 1;
