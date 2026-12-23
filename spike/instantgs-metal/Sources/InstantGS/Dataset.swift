@@ -144,9 +144,13 @@ public struct Dataset: Sendable {
 }
 
 extension Photo {
+    static func size(_ width: Int, _ height: Int, reducedBy factor: Double) -> (width: Int, height: Int) {
+        (max(1, Int((Double(width) / factor).rounded(.toNearestOrEven))), max(1, Int((Double(height) / factor).rounded(.toNearestOrEven))))
+    }
+
     /// Bilinear with the filter as wide as the reduction, as PyTorch's `antialias=True`, which InstantGS uses.
     public func reduced(by factor: Double) -> Photo {
-        let w = max(1, Int((Double(width) / factor).rounded(.toNearestOrEven))), h = max(1, Int((Double(height) / factor).rounded(.toNearestOrEven)))
+        let (w, h) = Self.size(width, height, reducedBy: factor)
         func taps(_ from: Int, _ to: Int) -> [(first: Int, weights: [Float])] {
             let ratio = Double(from) / Double(to), support = max(ratio, 1)
             return (0..<to).map { i in

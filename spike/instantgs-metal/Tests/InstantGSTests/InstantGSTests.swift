@@ -117,7 +117,7 @@ struct SmallRandom: RandomNumberGenerator {
 
     @Test func reducingKeepsAFlatPhotoFlat() {
         let photo = Photo(width: 979, height: 546, pixels: Array(repeating: SIMD4(10, 100, 200, 255), count: 979 * 546)).reduced(by: 8)
-        #expect(photo.width == 122 && photo.height == 68)
+        #expect(photo.width == 122 && photo.height == 68 && Photo.size(979, 546, reducedBy: 8) == (122, 68))
         #expect(photo.pixels.allSatisfy { $0.x == 10 && $0.y == 100 && $0.z == 200 })
     }
 }

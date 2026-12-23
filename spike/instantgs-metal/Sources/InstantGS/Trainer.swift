@@ -229,8 +229,10 @@ public final class Trainer {
     private var levels: [(photos: any MTLBuffer, width: [Int], height: [Int], starts: [UInt32])] = []
     private var detail: [Int: (buffer: any MTLBuffer, starts: [UInt32])] = [:]
 
-    /// Reads the photos and prepares the first splats. `capacity` is the largest number of splats.
-    public init(dataset: Dataset, recipe: Recipe, seed: UInt64 = 42, capacity: Int = 4_000_000, pairs: Int = 64 << 20) throws {
+    /// Reads the photos and prepares the first splats.
+    public init(dataset: Dataset, recipe: Recipe, seed: UInt64 = 42, pairs: Int = 64 << 20) throws {
+        // The splits on a grid may go a little over the limit of the recipe.
+        let capacity = max(dataset.points.count + 1536, recipe.maximumSplats < 4_000_000 ? recipe.maximumSplats * 11 / 10 : 4_000_000)
         let start = ContinuousClock.now
         (self.dataset, self.recipe) = (dataset, recipe)
         pipeline = try Pipeline(standard: recipe.standardFilter)
@@ -295,30 +297,30 @@ public final class Trainer {
         // The maps of detail that density control will ask for: photo and reduction.
         var wanted = Set<SIMD2<Int>>()
         for (iteration, step) in plan.enumerated() where step.collectsDetail && iteration > 0 { for view in batches[iteration] { wanted.insert(SIMD2(view, step.reduction)) } }
-        nonisolated(unsafe) var photos = [[Photo?]](repeating: Array(repeating: nil, count: cameras.count), count: factors.count)
+        // Each photo goes straight to its place in the memory of the GPU: a second copy of a long video would be several gigabytes.
+        for factor in factors {
+            let sizes = cameras.map { Photo.size($0.width, $0.height, reducedBy: factor) }
+            var starts: [UInt32] = [], total = 0
+            for size in sizes { starts.append(UInt32(total)); total += size.width * size.height }
+            levels.append((try pipeline.buffer(4 * total), sizes.map(\.width), sizes.map(\.height), starts))
+        }
         nonisolated(unsafe) var maps: [SIMD2<Int>: [Float]] = [:], failure: (any Error)?
+        nonisolated(unsafe) let places = levels.map { (memory: $0.photos.contents(), starts: $0.starts) }
         let lock = NSLock(), dataset = dataset, needed = wanted
         DispatchQueue.concurrentPerform(iterations: cameras.count) { i in
             do {
                 let full = try dataset.photo(cameras[i])
                 for (level, factor) in factors.enumerated() {
                     let photo = level == 0 ? full : full.reduced(by: factor)
-                    let map = needed.contains(SIMD2(i, level)) ? StructureTensor.detail(of: photo) : nil
-                    lock.withLock { photos[level][i] = photo; if let map { maps[SIMD2(i, level)] = map } }
+                    photo.pixels.withUnsafeBytes { (places[level].memory + 4 * Int(places[level].starts[i])).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+                    if needed.contains(SIMD2(i, level)) {
+                        let map = StructureTensor.detail(of: photo)
+                        lock.withLock { maps[SIMD2(i, level)] = map }
+                    }
                 }
             } catch { lock.withLock { failure = error } }
         }
         if let failure { throw failure }
-        for level in factors.indices {
-            var starts: [UInt32] = [], total = 0
-            for photo in photos[level] { starts.append(UInt32(total)); total += photo!.pixels.count }
-            let buffer = try pipeline.buffer(4 * total)
-            for (i, photo) in photos[level].enumerated() {
-                photo!.pixels.withUnsafeBytes { (buffer.contents() + 4 * Int(starts[i])).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-                photos[level][i]!.pixels = []
-            }
-            levels.append((buffer, photos[level].map { $0!.width }, photos[level].map { $0!.height }, starts))
-        }
         for (iteration, step) in plan.enumerated() where step.collectsDetail && iteration > 0 {
             let parts = batches[iteration].map { maps[SIMD2($0, step.reduction)]! }, buffer = try pipeline.buffer(4 * parts.reduce(0) { $0 + $1.count })
             var starts: [UInt32] = [], total = 0
