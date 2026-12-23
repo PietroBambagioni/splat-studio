@@ -74,7 +74,7 @@ struct TrainerTests {
 }
 
 /// Trains a dataset written by `UndistortStep` with each trainer of the app, fast, and scores it on the held-out photos;
-/// then cancels our own. 1 to 2 minutes for each trainer.
+/// then stops our own in the middle. 1 to 2 minutes for each trainer.
 ///
 ///     STUDIOCORE_TRAINERS=/path/to/SplatStudio.app/Contents/MacOS STUDIOCORE_TRAINERS_DATASET=/path/to/project/dataset \
 ///         swift test --filter RealTrainersCheck
@@ -99,6 +99,31 @@ struct RealTrainersCheck {
         #expect(seen.count > 100 && seen == seen.sorted())
         #expect(exports.count >= 10 && exports.last?.step == parameters.iterations)
         #expect((evaluations.last?.psnr ?? 0) > 20 && evaluations.last?.iteration == parameters.iterations)
+    }
+
+    /// Quitting the app closes the terminal of our trainer: it must not go on, with the GPU and 10 GB, for nobody.
+    /// (Brush does go on.)
+    @Test func ourTrainerStopsWhenItsTerminalCloses() async throws {
+        let (folder, dataset) = try inputs(), sandbox = try Sandbox()
+        var parameters = TrainingParameters()
+        (parameters.trainer, parameters.quality) = (.instantGS, .fast)
+        parameters = parameters.planned(photos: try ProjectStore.photoCount(of: dataset))
+        var primary: Int32 = -1, secondary: Int32 = -1
+        try #require(openpty(&primary, &secondary, nil, nil, nil) == 0)
+        let terminal = FileHandle(fileDescriptor: primary, closeOnDealloc: false), process = Process()
+        process.executableURL = folder.appending(path: Trainer.instantGS.executableName)
+        process.arguments = try parameters.arguments(dataset: dataset, output: sandbox.folder)
+        (process.standardOutput, process.standardError) = (FileHandle(fileDescriptor: secondary), FileHandle(fileDescriptor: secondary))
+        try process.run()
+        close(secondary)
+        defer { if process.isRunning { process.terminate() } }
+        while try TrainingRun.exports(in: sandbox.folder).isEmpty {
+            try #require(process.isRunning)
+            _ = terminal.availableData
+        }
+        close(primary)
+        for _ in 0..<50 where process.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!process.isRunning)
     }
 
     @Test func cancellingStopsOurTrainer() async throws {

@@ -35,7 +35,7 @@ Format, newest first:
 | IMG_2006, InstantGS High | 37.82 dB, 2 min 48 s | 37.69 dB (3 seeds) |
 | IMG_2006, Brush Fast | 36.82 dB, 1 min 36 s | 36.4-36.75 dB |
 
-Cancel stops `igs` in 0.2 s. The live preview keeps up in an optimized build, where a snapshot of 2.9 M splats loads in 2.1 s. In a debug build SplatIO is much slower and the preview falls behind: when IMG_2065 ended, at step 7,999, it still showed step 5,600. Use Release to watch a long video. No drone video has been trained on yet.
+Cancel stops `igs` in 0.2 s, and `igs` also stops when the app that started it is gone, because its terminal closes; Brush goes on to the end, as before. The result opens in the Editor tab. The live preview keeps up in an optimized build, where a snapshot of 2.9 M splats loads in 2.1 s. In a debug build SplatIO is much slower and the preview falls behind: when IMG_2065 ended, at step 7,999, it still showed step 5,600. Use Release to watch a long video. No drone video has been trained on yet.
 **Alternatives:** ours with the Brush of before, as recommended to Pietro: no patches of 8,200 lines to carry along, for nearly the same results. Ours as a library in the app: it would save the parsing of its lines, and take the app down with it.
 
 ## 2026-12-23: The app keeps its Brush until our own trainer is ready, then both new trainers go in together

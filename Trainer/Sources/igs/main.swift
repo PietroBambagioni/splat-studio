@@ -63,7 +63,10 @@ guard arguments.count >= 2 else { fail(usage) }
     }
     if terminal { trainer.log = { print("\r\($0)") } }
     try trainer.train(snapshotEvery: every, snapshot: { try export($0) }) { step in
-        if terminal && (step % 10 == 0 || step == last) { print("\r\(step)/\(last) Steps", terminator: step == last ? "\n" : ""); fflush(stdout) }
+        guard terminal && (step % 10 == 0 || step == last) else { return }
+        print("\r\(step)/\(last) Steps", terminator: step == last ? "\n" : "")
+        // The app that opened the terminal is gone: nobody waits for the splats.
+        if fflush(stdout) != 0 || ferror(stdout) != 0 { fail("igs: the terminal was closed") }
     }
     try export(last)
     let total = elapsed()
