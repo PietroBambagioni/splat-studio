@@ -77,6 +77,45 @@ import Testing
         #expect(entries.map(\.score) == [1, 5, 3, 3, 0])
     }
 
+    /// Videos share the target count: with another video each gives other frames, under the same names.
+    @Test func choicesOnVideoFramesEndWithTheSetOfVideos() {
+        let frames: [FrameIndex.Frame] = [
+            .init(name: "a_00001.jpg", source: "a.mov", time: 0, group: 0), .init(name: "p.jpg", source: "p.heic", time: nil, group: nil),
+            .init(name: "q.jpg", source: "q.heic", time: nil, group: nil),
+        ]
+        let overrides: [String: BlurStep.Decision] = ["a_00001.jpg": .drop, "p.jpg": .drop, "q.jpg": .keep]
+        func surviving(_ sources: String...) -> [String: BlurStep.Decision] {
+            BlurStep.overrides(overrides, madeOn: frames, survivingWith: sources.map {
+                SourceFile(path: "source/\($0)", size: 1, modificationTime: 0, sha256: "")
+            })
+        }
+        #expect(surviving("a.mov", "p.heic", "q.heic") == overrides)
+        #expect(surviving("a.mov", "b.mov", "p.heic", "q.heic") == ["p.jpg": .drop, "q.jpg": .keep])
+        #expect(surviving("p.heic", "q.heic") == ["p.jpg": .drop, "q.jpg": .keep])
+        // A photo keeps its name whatever comes with it, until it is removed.
+        #expect(surviving("a.mov", "p.heic", "new.heic") == ["a_00001.jpg": .drop, "p.jpg": .drop])
+    }
+
+    @Test func cancellingStopsTheScoring() async throws {
+        let sandbox = try Sandbox()
+        let input = sandbox.sources, output = sandbox.folder.appending(path: "blur"), count = 400
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        try writePhoto(to: input.appending(path: "0.jpg"), width: 1920, height: 1080)
+        for i in 1..<count { try FileManager.default.copyItem(at: input.appending(path: "0.jpg"), to: input.appending(path: "\(i).jpg")) }
+        let index = FrameIndex(frames: (0..<count).map { .init(name: "\($0).jpg", source: "v.mov", time: Double($0), group: $0) })
+        try JSONEncoder().encode(index).write(to: input.appending(path: FrameIndex.fileName))
+
+        let last = Mutex(0.0)
+        let run = Task {
+            try await BlurStep().run(input: input, output: output, progress: StepReporter { _, fraction in
+                last.withLock { $0 = fraction ?? 0 }
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        await #expect(throws: CancellationError.self) { try await run.value }
+        #expect(last.withLock { $0 } < 0.5)
+    }
+
     @Test func unknownOverrideFails() async throws {
         let sandbox = try Sandbox()
         await #expect(throws: BlurError.unknownFrames(["gone.jpg"])) {

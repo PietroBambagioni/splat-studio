@@ -56,8 +56,9 @@ public struct BlurStep: PipelineStep {
     }
 
     public struct Parameters: Codable, Equatable, Sendable {
-        /// Decisions from the frame grid, by frame name. They refer to the current frames: the
-        /// app clears them when the frames step runs again with different parameters.
+        /// Decisions from the frame grid, by frame name. They refer to the current frames: the app
+        /// clears them when the frames step runs again with different parameters, and those that
+        /// other sources void (`overrides(_:madeOn:survivingWith:)`).
         public var overrides: [String: Decision]
 
         public init(overrides: [String: Decision] = [:]) {
@@ -129,6 +130,19 @@ public struct BlurStep: PipelineStep {
         }
     }
 
+    /// The `overrides`, made on `frames`, that keep their meaning once frames are extracted from `sources`.
+    /// Videos share the target count, so with one more or one less the same names are other frames; a photo
+    /// keeps its name.
+    public static func overrides(
+        _ overrides: [String: Decision], madeOn frames: [FrameIndex.Frame], survivingWith sources: [SourceFile]
+    ) -> [String: Decision] {
+        let files = sources.map { URL(filePath: $0.path) }, names = Set(files.map(\.lastPathComponent))
+        let videos = Set(files.filter { SourceKind($0) == .video }.map(\.lastPathComponent))
+        let sameVideos = Set(frames.filter { $0.time != nil }.map(\.source)) == videos
+        let valid = Set(frames.filter { $0.time == nil ? names.contains($0.source) : sameVideos }.map(\.name))
+        return overrides.filter { valid.contains($0.key) }
+    }
+
     /// Scores in parallel, at most one image per core at a time.
     /// `scored` gets the share of images scored so far.
     private func score(_ urls: [URL], scored: (Double) -> Void) async throws -> [Double] {
@@ -137,7 +151,10 @@ public struct BlurStep: PipelineStep {
             var next = 0
             func addTask() {
                 let index = next
-                group.addTask { (index, try Imaging.laplacianVariance(of: urls[index], width: Self.scoringWidth)) }
+                group.addTask {
+                    try Task.checkCancellation()
+                    return (index, try Imaging.laplacianVariance(of: urls[index], width: Self.scoringWidth))
+                }
                 next += 1
             }
             for _ in 0..<min(ProcessInfo.processInfo.activeProcessorCount, urls.count) { addTask() }
