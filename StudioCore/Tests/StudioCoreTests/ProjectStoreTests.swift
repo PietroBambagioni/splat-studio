@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import StudioCore
 
@@ -54,6 +55,44 @@ import Testing
         #expect(await store.manifest.sources.map(\.path) == ["source/capture.mov"])
         let copied = try FileManager.default.contentsOfDirectory(atPath: sandbox.projectRoot.appending(path: "source").path(percentEncoded: false))
         #expect(copied == ["capture.mov"])
+    }
+
+    /// The frames step reads every file in `source/`: until its record is written, a copy must not be there.
+    @Test func aSourceIsCopiedOutsideTheSourceFolder() async throws {
+        let sandbox = try Sandbox()
+        let store = try await sandbox.makeProject()
+        let large = sandbox.folder.appending(path: "large.mov")
+        try write("", to: large)
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: 1 << 30)  // Takes no space, and half a second to hash.
+        try handle.close()
+
+        let done = Mutex(false)
+        let task = Task {
+            defer { done.withLock { $0 = true } }
+            try await store.importSource(at: large)
+        }
+        while try sandbox.temporaryEntries().isEmpty, !done.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        let source = sandbox.projectRoot.appending(path: "source").path(percentEncoded: false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: source) == ["capture.mov"])
+        try await task.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: source).sorted() == ["capture.mov", "large.mov"])
+        #expect(try sandbox.temporaryEntries().isEmpty)
+    }
+
+    @Test func anImportCutShortLeavesNoTrace() async throws {
+        let sandbox = try Sandbox()
+        _ = try await sandbox.makeProject()
+        try write("half of a video", to: sandbox.projectRoot.appending(path: "import\(ProjectStore.temporaryMarker)x"))
+
+        let store = try ProjectStore.open(at: sandbox.projectRoot)
+        #expect(try sandbox.temporaryEntries().isEmpty)
+        // A folder can be copied but is no source: a failed import cleans up too.
+        let folder = sandbox.folder.appending(path: "folder.mov")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        await #expect(throws: (any Error).self) { try await store.importSource(at: folder) }
+        #expect(try sandbox.temporaryEntries().isEmpty)
+        #expect(await store.manifest.sources.map(\.path) == ["source/capture.mov"])
     }
 
     @Test func removeSourceDeletesTheCopyAndItsRecord() async throws {

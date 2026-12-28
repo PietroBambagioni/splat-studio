@@ -16,43 +16,15 @@ enum CompressedPLY {
         var position = SIMD3<Float>(), scale = SIMD3<Float>(), color = SIMD3<Float>(), rotation = SIMD4<Float>(), opacity: Float = 0
     }
 
-    // MARK: Header
-
-    private struct Header {
-        var comments: [Substring] = []
-        var elements: [(name: Substring, count: Int, types: Set<Substring>, names: [Substring])] = []
-        var length = 0
-
-        /// Nil if `data` is not a binary PLY with as many bytes as the header says, all its properties 4 bytes wide except those of `sh`.
-        init?(_ data: Data) {
-            guard let end = data.prefix(1 << 16).firstRange(of: Data("end_header\n".utf8))?.upperBound,
-                  let text = String(data: data[data.startIndex..<end], encoding: .utf8), text.hasPrefix("ply\nformat binary_little_endian 1.0\n")
-            else { return nil }
-            length = end - data.startIndex
-            var size = length
-            for line in text.split(separator: "\n") {
-                let words = line.split(separator: " ")
-                switch words[0] {
-                case "comment": comments.append(line)
-                case "element":
-                    guard words.count == 3, let count = Int(words[2]), (0...data.count).contains(count) else { return nil }
-                    elements.append((words[1], count, [], []))
-                case "property":
-                    guard words.count == 3, ["float", "uint", "uchar"].contains(words[1]), let i = elements.indices.last else { return nil }
-                    elements[i].types.insert(words[1])
-                    elements[i].names.append(words[2])
-                    size += elements[i].count * (words[1] == "uchar" ? 1 : 4)
-                default: break
-                }
-            }
-            guard size == data.count else { return nil }
-        }
+    /// The header of `data`, nil if it is no PLY or has not the bytes its header says.
+    private static func header(of data: Data) -> PLYHeader? {
+        PLYHeader(data).flatMap { $0.fileSize == data.count ? $0 : nil }
     }
 
     // MARK: Encoding
 
     static func encode(_ ply: Data) throws -> Data {
-        guard let header = Header(ply), header.elements.count == 1, let vertex = header.elements.first, vertex.name == "vertex", vertex.types == ["float"]
+        guard let header = header(of: ply), header.elements.count == 1, let vertex = header.elements.first, vertex.name == "vertex", vertex.types == ["float"]
         else { throw RunArchiveError.unsupportedPLY }
         let width = vertex.names.count, count = vertex.count, rest = vertex.names.count { $0.hasPrefix("f_rest_") }
         let columns = Dictionary(vertex.names.enumerated().map { ($1, $0) }) { first, _ in first }
@@ -172,7 +144,7 @@ enum CompressedPLY {
 
     /// The PLY of a trainer, without normals.
     static func decode(_ data: Data) throws -> Data {
-        guard let header = Header(data), header.elements.count >= 2, header.elements[0].name == "chunk", header.elements[0].names.count == 18,
+        guard let header = header(of: data), header.elements.count >= 2, header.elements[0].name == "chunk", header.elements[0].names.count == 18,
               header.elements[0].types == ["float"], header.elements[1].name == "vertex", header.elements[1].names.elementsEqual(packed.map { Substring($0) }),
               header.elements[1].types == ["uint"], header.elements[0].count == (header.elements[1].count + groupSize - 1) / groupSize
         else { throw RunArchiveError.damaged }

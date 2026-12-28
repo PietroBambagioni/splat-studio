@@ -35,24 +35,12 @@ extension ProjectStore {
         let directory = root.appending(path: EditRecord.directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let savedAt = Date()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let name = formatter.string(from: savedAt)
-        var attempt = 1
-        while true {
-            let id = attempt == 1 ? name : "\(name)-\(attempt)"
-            do {
-                // Moving claims the id: it fails if the file exists.
-                try FileManager.default.moveItem(at: file, to: directory.appending(path: "\(id).ply"))
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                attempt += 1
-                continue
-            }
-            let record = EditRecord(source: source, splatCount: count, savedAt: savedAt)
-            try Self.encoder().encode(record).write(to: directory.appending(path: "\(id).json"), options: .atomic)
-            return id
+        let id = try Self.claimName(for: savedAt) {
+            try FileManager.default.moveItem(at: file, to: directory.appending(path: "\($0).ply"))
         }
+        let record = EditRecord(source: source, splatCount: count, savedAt: savedAt)
+        try Self.encoder().encode(record).write(to: directory.appending(path: "\(id).json"), options: .atomic)
+        return id
     }
 
     /// The saved edits, newest first. Edits without a readable record are skipped.
@@ -77,12 +65,9 @@ extension ProjectStore {
     private static func vertexCount(of file: URL) throws -> Int {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
-        let head = try handle.read(upToCount: 1 << 16) ?? Data()
-        guard head.starts(with: Data("ply\n".utf8)),
-              let end = head.firstRange(of: Data("end_header\n".utf8)),
-              let header = String(data: head[..<end.lowerBound], encoding: .ascii),
-              let match = header.firstMatch(of: /\nelement vertex (\d+)\n/), let count = Int(match.1)
+        guard let header = PLYHeader(try handle.read(upToCount: PLYHeader.longest) ?? Data()),
+              let vertex = header.elements.first(where: { $0.name == "vertex" })
         else { throw EditError.notAPLY }
-        return count
+        return vertex.count
     }
 }

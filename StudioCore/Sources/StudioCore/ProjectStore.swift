@@ -61,7 +61,7 @@ public actor ProjectStore {
     }
 
     /// Opens a project. Steps and training runs left `running` by a crash or force quit become
-    /// `failed`, and leftover temporary step directories are deleted.
+    /// `failed`, and leftover temporary step directories and imports are deleted.
     public static func open(at root: URL) throws -> ProjectStore {
         let url = root.appending(path: manifestName)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
@@ -105,9 +105,14 @@ public actor ProjectStore {
         else {
             throw ProjectError.sourceExists(name: url.lastPathComponent)
         }
-        try FileManager.default.copyItem(at: url, to: destination)
+        // The frames step reads every file in `source/`, and copying and hashing a video can take minutes:
+        // a crash meanwhile leaves a temporary file, which `open` deletes, not a source without its record.
+        let copy = root.appending(path: "import" + Self.temporaryMarker + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try FileManager.default.copyItem(at: url, to: copy)
+        let source = try Self.describe(copy, path: relativePath, reusing: nil)
+        try FileManager.default.moveItem(at: copy, to: destination)
         do {
-            let source = try Self.describe(destination, path: relativePath, reusing: nil)
             try update { $0.sources.append(source) }
             return source
         } catch {
@@ -173,6 +178,25 @@ public actor ProjectStore {
 
     private static func write(_ manifest: ProjectManifest, to root: URL) throws {
         try encoder().encode(manifest).write(to: root.appending(path: manifestName), options: .atomic)
+    }
+
+    /// The first free name among `<yyyyMMdd-HHmmss>`, the local time of `date`, and the same with `-2`, `-3`…
+    /// `claim` creates the file or folder with that name, and fails if it exists.
+    static func claimName(for date: Date, _ claim: (String) throws -> Void) throws -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let first = formatter.string(from: date)
+        var name = first, attempt = 1
+        while true {
+            do {
+                try claim(name)
+                return name
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                attempt += 1
+                name = "\(first)-\(attempt)"
+            }
+        }
     }
 
     static func encoder() -> JSONEncoder {

@@ -119,6 +119,28 @@ struct TrainingRunTests {
         #expect(try TrainingRun.exports(in: folder).map(\.step) == [5_000, 7_000])
     }
 
+    /// Brush writes its exports in place: until the newest is whole, the one before it is the last good one.
+    @Test func pruningCanKeepTheExportBeforeTheNewest() throws {
+        let sandbox = try Sandbox()
+        for step in ["01000", "02000", "03000"] { try write("", to: sandbox.folder.appending(path: "export_\(step).ply")) }
+        try TrainingRun.pruneExports(in: sandbox.folder, keeping: 2)
+        #expect(try TrainingRun.exports(in: sandbox.folder).map(\.step) == [2_000, 3_000])
+    }
+
+    @Test func aRunStoppedWhileExportingKeepsItsLastWholeExport() async throws {
+        let sandbox = try Sandbox()
+        let store = try await projectWithDataset(sandbox)
+        let header = #"ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nend_header\n"#
+        let brush = try fakeBrush(in: sandbox.folder, ending: """
+            printf '\(header)12345678' > "$export_path/export_04000.ply"
+            printf '\(header)1234' > "$export_path/export_06000.ply"
+            exit 3
+            """)
+        await #expect(throws: ToolError.self) { try await store.train(executable: brush, parameters: parameters()) }
+        let folder = try #require(try store.runs().first?.folder)
+        #expect(try TrainingRun.exports(in: folder).map(\.step) == [4_000])
+    }
+
     @Test func runsAreListedNewestFirstWithDistinctFolders() async throws {
         let sandbox = try Sandbox()
         let store = try await projectWithDataset(sandbox)

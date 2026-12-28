@@ -58,17 +58,24 @@ public struct TrainingRun: Codable, Equatable, Sendable {
     /// Exports kept once a newer one exists: every this many steps. The last is always kept.
     static let keptExportInterval = 5_000
 
-    /// Deletes the exports a newer one superseded, except every `keptExportInterval` steps. Brush
-    /// exports often for the live preview; the run folder keeps what it kept before (see
+    /// Deletes the exports that `newest` newer ones superseded, except every `keptExportInterval` steps.
+    /// Brush exports often for the live preview; the run folder keeps what it kept before (see
     /// `DECISIONS.md`). An export another pass deleted first is skipped.
-    static func pruneExports(in folder: URL) throws {
-        for export in try exports(in: folder).dropLast() where export.step % keptExportInterval != 0 {
+    static func pruneExports(in folder: URL, keeping newest: Int = 1) throws {
+        for export in try exports(in: folder).dropLast(newest) where export.step % keptExportInterval != 0 {
             do {
                 try FileManager.default.removeItem(at: export.url)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
                 continue
             }
         }
+    }
+
+    /// Deletes the newest export if its trainer was stopped while writing it: Brush writes in place.
+    static func deleteHalfWrittenExport(in folder: URL) throws {
+        guard let newest = try exports(in: folder).last else { return }
+        let data = try Data(contentsOf: newest.url, options: .alwaysMapped)
+        if PLYHeader(data)?.fileSize != data.count { try FileManager.default.removeItem(at: newest.url) }
     }
 }
 
@@ -122,13 +129,14 @@ extension ProjectStore {
             parameters: parameters, dataset: fingerprint, evaluations: [])
         let folder = try Self.makeRunFolder(in: root.appending(path: TrainingRun.directory), startedAt: run.startedAt)
         try Self.save(run, in: folder)
-        // Superseded exports go while Brush trains, and once more at the end whatever the outcome.
-        // A failed deletion leaves a file behind, nothing worse.
+        // Superseded exports go while Brush trains, all but the last two, as the newest may be half
+        // written, and once more at the end whatever the outcome. A failed deletion leaves a file
+        // behind, nothing worse.
         let pruning = Task.detached(priority: .utility) {
             // Cancellation ends the sleep with an error, and the loop with it: the final pass
             // below is the last one.
             while (try? await Task.sleep(for: .seconds(10))) != nil {
-                try? TrainingRun.pruneExports(in: folder)
+                try? TrainingRun.pruneExports(in: folder, keeping: 2)
             }
         }
         defer {
@@ -139,6 +147,7 @@ extension ProjectStore {
             run.evaluations = try await Trainer.run(
                 executable: executable, dataset: dataset, output: folder, parameters: parameters, progress: progress)
         } catch {
+            try? TrainingRun.deleteHalfWrittenExport(in: folder)
             run.status = .failed
             run.finishedAt = Date()
             run.error = error is CancellationError
@@ -177,23 +186,12 @@ extension ProjectStore {
         }
     }
 
-    /// `<yyyyMMdd-HHmmss>` in local time, with `-2`, `-3`… if a run started in the same second.
     private static func makeRunFolder(in directory: URL, startedAt: Date) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let name = formatter.string(from: startedAt)
-        var attempt = 1
-        while true {
-            let folder = directory.appending(path: attempt == 1 ? name : "\(name)-\(attempt)")
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-                return folder
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                attempt += 1
-            }
+        let name = try claimName(for: startedAt) {
+            try FileManager.default.createDirectory(at: directory.appending(path: $0), withIntermediateDirectories: false)
         }
+        return directory.appending(path: name)
     }
 
     private static func save(_ run: TrainingRun, in folder: URL) throws {
