@@ -49,6 +49,18 @@ struct TrainerTests {
         }
     }
 
+    /// The settings start as those of the newest run, and the app hides the SH degree of a quality.
+    @Test func aQualityIgnoresTheSHDegreeOfARunBySteps() {
+        var parameters = TrainingParameters()
+        parameters.shDegree = 0
+        for trainer in Trainer.allCases {
+            (parameters.trainer, parameters.quality) = (trainer, .high)
+            #expect(parameters.planned(photos: 225).shDegree == 3)
+        }
+        (parameters.trainer, parameters.quality) = (.brush, nil)
+        #expect(parameters.planned(photos: 225).shDegree == 0)
+    }
+
     @Test func runsSavedBeforeTheChoiceAreBrushByItsSteps() throws {
         let saved = #"{"exportEvery": 1000, "iterations": 7000, "refineEvery": 500, "seed": 42, "shDegree": 2}"#
         let parameters = try JSONDecoder().decode(TrainingParameters.self, from: Data(saved.utf8))

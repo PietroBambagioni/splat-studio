@@ -43,8 +43,8 @@ public struct TrainingParameters: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// With a quality, the steps and the snapshots are those of the trainer's recipe for a dataset
-    /// of `photos` images; without one, nothing changes.
+    /// With a quality, the steps, the snapshots and the SH degree are those of the trainer's recipe for a
+    /// dataset of `photos` images; without one, nothing changes.
     func planned(photos: Int) -> TrainingParameters {
         var planned = self
         switch (trainer ?? .brush, quality) {
@@ -55,6 +55,8 @@ public struct TrainingParameters: Codable, Equatable, Sendable {
             let longer = InstantGS.stretch(planned.quality!, photos: photos)
             (planned.iterations, planned.exportEvery) = (InstantGS.steps * longer - 1, InstantGS.steps / 10 * longer)
         }
+        // The recipes are for degree 3; the settings may still have that of an earlier run by steps.
+        if planned.quality != nil { planned.shDegree = 3 }
         return planned
     }
 
