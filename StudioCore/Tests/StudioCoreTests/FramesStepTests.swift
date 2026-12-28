@@ -61,6 +61,42 @@ import Testing
         #expect(index.frames.map(\.group) == [0, 1, 2])
     }
 
+    /// The composition gives one more frame than asked when the duration is no multiple of the interval.
+    @Test(arguments: [(31, 8, 2), (100, 8, 3), (77, 6, 1)])
+    func everyVideoGivesTheCandidatesAskedFor(frameCount: Int, targetFrames: Int, candidates: Int) async throws {
+        let sandbox = try Sandbox()
+        for name in ["a.mov", "b.mov"] {
+            try await writeVideo(to: sandbox.sources.appending(path: name), width: 160, height: 90, fps: 30, frameCount: frameCount)
+        }
+        let (index, _) = try await runStep(.init(targetFrames: targetFrames, candidatesPerFrame: candidates), in: sandbox)
+        #expect(index.frames.map(\.group) == (0..<targetFrames * candidates).map { $0 / candidates })
+        #expect(index.frames.map(\.source) == (0..<targetFrames * candidates).map { $0 < targetFrames * candidates / 2 ? "a.mov" : "b.mov" })
+    }
+
+    @Test func aVideoWithFewerFramesThanCandidatesGivesThemAll() async throws {
+        let sandbox = try Sandbox()
+        try await writeVideo(to: sandbox.sources.appending(path: "clip.mov"), width: 160, height: 90, fps: 30, frameCount: 10)
+        let (index, _) = try await runStep(.init(targetFrames: 40, candidatesPerFrame: 1), in: sandbox)
+        #expect(index.frames.count == 10)
+    }
+
+    /// AVAssetReader ends at a damaged stretch as if the video were over, with no error.
+    @Test func aDamagedVideoFails() async throws {
+        let sandbox = try Sandbox()
+        let url = sandbox.sources.appending(path: "clip.mov")
+        try await writeVideo(to: url, width: 640, height: 360, fps: 30, frameCount: 120)
+        var data = try Data(contentsOf: url)
+        let start = data.count * 4 / 10, length = data.count / 5
+        data.replaceSubrange(start..<start + length, with: Data(count: length))
+        try data.write(to: url)
+        await #expect {
+            try await runStep(.init(targetFrames: 20, candidatesPerFrame: 1), in: sandbox)
+        } throws: { error in
+            guard case FramesError.unreadableAfter(name: "clip.mov", let seconds) = error else { return false }
+            return seconds > 1 && seconds < 3
+        }
+    }
+
     @Test func photosAreUprightAndUngrouped() async throws {
         let sandbox = try Sandbox()
         try writePhoto(to: sandbox.sources.appending(path: "photo.jpg"), width: 64, height: 32, orientation: 6)

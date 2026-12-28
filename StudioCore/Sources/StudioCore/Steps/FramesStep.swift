@@ -44,6 +44,8 @@ public enum FramesError: Error, Equatable, LocalizedError {
     case unsupportedSource(name: String)
     case noVideoTrack(name: String)
     case emptyVideo(name: String)
+    /// The video goes on, but no frame after this time could be decoded.
+    case unreadableAfter(name: String, seconds: Double)
     /// Two sources produce the same frame name, e.g. `A.MOV` and `A.MP4`.
     case duplicateFrameName(String)
     case noFrames
@@ -54,6 +56,8 @@ public enum FramesError: Error, Equatable, LocalizedError {
         case .unsupportedSource(let name): "\(name) is neither a video nor a photo: remove it from the sources."
         case .noVideoTrack(let name): "\(name) has no video track."
         case .emptyVideo(let name): "\(name) has no frames."
+        case .unreadableAfter(let name, let seconds):
+            "\(name) cannot be read after \(seconds.formatted(.number.precision(.fractionLength(1)))) s: the file is damaged. Copy it again from the camera."
         case .duplicateFrameName(let name): "Two sources give the frame name \(name): rename one of them."
         case .noFrames: "The sources gave no frames."
         }
@@ -83,7 +87,7 @@ public struct FramesStep: PipelineStep {
     }
 
     public let id = StepID.frames
-    public let version = 3
+    public let version = 4
     public var parameters: Parameters
 
     public init(parameters: Parameters = .init()) {
@@ -186,7 +190,8 @@ public struct FramesStep: PipelineStep {
 
         let stem = url.deletingPathExtension().lastPathComponent
         var frames: [FrameIndex.Frame] = []
-        while let sample = try await provider.next() {
+        // One frame more can come when the duration is no multiple of the interval.
+        while frames.count < candidates, let sample = try await provider.next() {
             try Task.checkCancellation()
             let image = try sample.withUnsafeSampleBuffer { buffer in
                 try buffer.imageBuffer.map {
@@ -203,6 +208,13 @@ public struct FramesStep: PipelineStep {
                 name: name, source: url.lastPathComponent, time: sample.presentationTimeStamp.seconds,
                 group: firstGroup + index / parameters.candidatesPerFrame))
             extracted(frames.count)
+        }
+        // At a damaged stretch the reader ends as if the video were over, with no error. The last sample can
+        // come long before the end of the track, in a recording of a still screen, or after it, in a trimmed video.
+        let lastSample = track.makeSampleCursorAtLastSampleInDecodeOrder()?.presentationTimeStamp.seconds ?? .infinity
+        let end = min(try await track.load(.timeRange).end.seconds, lastSample), last = frames.last?.time ?? 0
+        guard end - last < 0.5 + 2 * duration.seconds / Double(candidates) else {
+            throw FramesError.unreadableAfter(name: url.lastPathComponent, seconds: last)
         }
         return frames
     }
