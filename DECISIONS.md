@@ -79,6 +79,7 @@ Format, newest first:
 **Status:** asked by Pietro (the project folder took 106 GB)
 **Decision:** deleted from the worktree of the InstantGS experiment its training runs (30 GB; their scores are in the entries of today), except the best model of each scene: `2065_v_x5`, `2006_eb_x3`, `truck_v_x3` in `spike/runs/instantgs`. Deleted the builds of that worktree and the source tree that `spike/brush/build.sh` leaves next to `brush-cli` (4.5 GB each time): the app needs only the program. The disk gained 55 GB.
 - Also, chosen by Pietro from a list: the worktrees `fast-training` and `metal-matching`, whose branches are in `main` and stay; the snapshots before the last in every run of `exp_2065_1000x4_exh`, `check_old_poses_2065` and `check_own_colmap_2065`; the project `check_metal_2065`. The folder went from 106 to 41 GB.
+- The six runs of the projects in `video/` are archived (4.1 GB -> 0.5), their original PLYs deleted: Pietro asked for it. Each archive was read back with `aa` and with the library of SuperSplat, and has as many splats as before. "Restore" brings them back.
 
 ## 2026-12-23: Two trainers in the app, ours and the changed Brush, with a quality instead of steps
 **Status:** decided by Pietro (option A of the proposal), after looking at two models of our trainer in SuperSplat
