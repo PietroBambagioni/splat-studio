@@ -49,8 +49,11 @@ final class ProjectLibrary {
 
     func open(_ url: URL) {
         let url = Self.normalized(url.path(percentEncoded: false))
-        guard current?.root != url, canSwitch() else { return }
-        Task { await load(url) { try ProjectStore.open(at: url) } }
+        guard current?.root != url else { return }
+        Task {
+            guard await canSwitch() else { return }
+            await load(url) { try ProjectStore.open(at: url) }
+        }
     }
 
     func forget(_ url: URL) {
@@ -59,7 +62,6 @@ final class ProjectLibrary {
     }
 
     func chooseNew() {
-        guard canSwitch() else { return }
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.prompt = "Create"
@@ -67,7 +69,10 @@ final class ProjectLibrary {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let chosen = panel.url else { return }
         let url = Self.normalized(chosen.path(percentEncoded: false))
-        Task { await load(url) { try ProjectStore.create(at: url, name: url.lastPathComponent) } }
+        Task {
+            guard await canSwitch() else { return }
+            await load(url) { try ProjectStore.create(at: url, name: url.lastPathComponent) }
+        }
     }
 
     func chooseExisting() {
@@ -82,11 +87,39 @@ final class ProjectLibrary {
 
     /// Whether another project can replace the current one. A job left running in a project that
     /// is no longer shown could not be cancelled, and opening that project again would put a second
-    /// store on its folder while the job still writes there.
-    private func canSwitch() -> Bool {
-        guard current?.isBusy == true else { return true }
-        errorMessage = "Wait for \(current?.manifest.name ?? "the project") to finish, or cancel it, before switching."
-        return false
+    /// store on its folder while the job still writes there. Unsaved edits go only if the user agrees.
+    private func canSwitch() async -> Bool {
+        guard current?.isBusy != true else {
+            errorMessage = "Wait for \(current?.manifest.name ?? "the project") to finish, or cancel it, before switching."
+            return false
+        }
+        return await agreesToDiscardEdits()
+    }
+
+    /// Asks before quitting stops a job or loses edits. If the user agrees, returns once the job has stopped:
+    /// Brush would go on without the app.
+    func canQuit() async -> Bool {
+        if current?.isBusy == true, !Self.agrees(
+            to: "Stop and Quit", "Quit while \(current?.manifest.name ?? "the project") is working?",
+            "The running step, training or import is cancelled.") { return false }
+        guard await agreesToDiscardEdits() else { return false }
+        await current?.stop()
+        return true
+    }
+
+    private func agreesToDiscardEdits() async -> Bool {
+        guard await current?.hasUnsavedEdits() == true else { return true }
+        return Self.agrees(to: "Discard Edits", "Discard the unsaved edits?", "Save them first to keep them in edits/.")
+    }
+
+    /// An alert of its own, not a sheet: the window may be closed.
+    private static func agrees(to action: String, _ question: String, _ detail: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func load(_ url: URL, _ makeStore: () throws -> ProjectStore) async {

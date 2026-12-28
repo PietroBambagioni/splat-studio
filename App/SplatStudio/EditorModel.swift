@@ -69,6 +69,12 @@ final class EditorModel {
 
     var canSave: Bool { opened.count == 1 && !isLoading && !isSaving }
 
+    /// Whether closing the editor would lose edits; also true if it does not answer.
+    func hasUnsavedEdits() async -> Bool {
+        guard let session, !opened.isEmpty else { return false }
+        return (try? await session.hasUnsavedEdits()) ?? true
+    }
+
     /// Lists the runs' exports and the saved edits.
     func reload(runs entries: [ProjectModel.RunEntry]) {
         runDates = Dictionary(entries.map { ($0.folder.lastPathComponent, $0.run.startedAt) }) { first, _ in first }

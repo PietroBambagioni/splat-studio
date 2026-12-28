@@ -163,7 +163,7 @@ private struct PipelinePanel: View {
             }
             .disabled(model.isBusy)
             if model.runClearsOverrides {
-                Label("Running with new frame settings clears the manual choices.", systemImage: "exclamationmark.triangle")
+                Label("The next run extracts other frames and clears the manual choices.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

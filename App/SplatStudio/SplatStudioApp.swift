@@ -2,14 +2,29 @@ import SwiftUI
 
 @main
 struct SplatStudioApp: App {
-    @State private var library = ProjectLibrary()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
         Window("Splat Studio", id: "main") {
             ContentView()
-                .environment(library)
+                .environment(delegate.library)
                 .frame(minWidth: 960, minHeight: 640)
         }
+    }
+}
+
+/// Holds the library, to ask before the app quits.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let library = ProjectLibrary()
+
+    /// Jobs and edits outlive the window, which the Dock icon opens again. Quitting with it would ask too late to
+    /// keep it open.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard library.current != nil else { return .terminateNow }
+        Task { sender.reply(toApplicationShouldTerminate: await library.canQuit()) }
+        return .terminateLater
     }
 }
 

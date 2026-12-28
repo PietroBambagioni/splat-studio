@@ -63,8 +63,14 @@ final class ProjectModel {
     private(set) var archivingRun: URL?
     /// Created on first use: it sets up Metal.
     @ObservationIgnored lazy var preview = PreviewModel()
-    /// Created on first use: it sets up a web view.
-    @ObservationIgnored lazy var editor = EditorModel(store: store)
+    /// Nil until the Editor tab first shows: it sets up a web view.
+    @ObservationIgnored private var startedEditor: EditorModel?
+    var editor: EditorModel {
+        if let startedEditor { return startedEditor }
+        let editor = EditorModel(store: store)
+        startedEditor = editor
+        return editor
+    }
     var errorMessage: String?
 
     init(store: ProjectStore) async {
@@ -124,8 +130,14 @@ final class ProjectModel {
         (Self.decode(doneRecord(.blur)?.parameters) as BlurStep.Parameters?)?.overrides ?? [:]
     }
     var hasPendingChanges: Bool { parameters != appliedParameters || overrides != appliedOverrides }
-    /// Frame names are reused when frames are extracted again, so changed parameters void the overrides.
-    var runClearsOverrides: Bool { !overrides.isEmpty && appliedParameters.map { $0 != parameters } == true }
+    /// The overrides the next run keeps. Frame names are reused when frames are extracted again, so with other
+    /// parameters or videos they would fall on other frames.
+    private var survivingOverrides: [String: BlurStep.Decision] {
+        guard let appliedParameters, !overrides.isEmpty else { return overrides }
+        guard appliedParameters == parameters else { return [:] }
+        return BlurStep.overrides(overrides, madeOn: frames, survivingWith: manifest.sources)
+    }
+    var runClearsOverrides: Bool { survivingOverrides != overrides }
 
     func frameURL(_ name: String) -> URL {
         root.appending(path: StepID.frames.directoryName).appending(path: name)
@@ -168,15 +180,19 @@ final class ProjectModel {
         guard !isBusy else { return }
         isImporting = true
         defer { isImporting = false }
+        var refused: [String] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 try await store.importSource(at: url)
             } catch {
-                errorMessage = "Cannot import \(url.lastPathComponent): \(message(for: error))"
-                break
+                refused.append(message(for: error))  // It names the file.
             }
+        }
+        if !refused.isEmpty {
+            errorMessage = "Not imported (\(refused.count) of \(urls.count)):\n" + refused.prefix(5).joined(separator: "\n")
+                + (refused.count > 5 ? "\n…" : "")
         }
         manifest = await store.manifest
     }
@@ -196,7 +212,7 @@ final class ProjectModel {
     /// applying new overrides reruns blur and whatever follows it.
     func run(through last: StepID) {
         guard !isBusy else { return }
-        if runClearsOverrides { overrides = [:] }
+        overrides = survivingOverrides
         let steps: [any PipelineStep] = [
             FramesStep(parameters: parameters), BlurStep(parameters: .init(overrides: overrides)),
             SfMStep(parameters: sfmParameters), UndistortStep(),
@@ -275,6 +291,16 @@ final class ProjectModel {
         runTask?.cancel()
         trainTask?.cancel()
     }
+
+    /// Cancels as `cancel` does and returns once the tool has stopped.
+    func stop() async {
+        cancel()
+        await runTask?.value
+        await trainTask?.value
+    }
+
+    /// Whether closing the project would lose edits.
+    func hasUnsavedEdits() async -> Bool { await startedEditor?.hasUnsavedEdits() ?? false }
 
     /// Picks up step status changes while a run is in progress, and the outputs of steps that
     /// just finished, so their results show before the whole run ends.
