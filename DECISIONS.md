@@ -16,6 +16,12 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-28: The code is on GitHub, public; captures and trainings have no copy
+**Status:** decided by Pietro
+**Context:** the repository had no remote, and Time Machine has no disk on this Mac.
+**Decision:** `main` is on GitHub in a public repository, which stays public. Captures, test projects and trainings exist only on this Mac and can be lost.
+**Alternatives:** a private repository; Time Machine on an external disk; an encrypted copy of the frames and datasets, 3.5 GB, in iCloud Drive. The frames and datasets of IMG_2006 and IMG_2065 cannot be made again, as their videos are gone from the project.
+
 ## 2026-12-28: Closing the window does not quit the app, and quitting asks first
 **Status:** decided, after an audit Pietro asked to act on
 **Context:** quitting or opening another project dropped the editor's unsaved edits without a word, and quitting during a training left Brush running to the end.
