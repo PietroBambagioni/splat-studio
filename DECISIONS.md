@@ -16,6 +16,34 @@ Format, newest first:
 **Sources:** links or measurements behind the choice.
 ```
 
+## 2026-12-28: Closing the window does not quit the app, and quitting asks first
+**Status:** decided, after an audit Pietro asked to act on
+**Context:** quitting or opening another project dropped the editor's unsaved edits without a word, and quitting during a training left Brush running to the end.
+**Decision:** `applicationShouldTerminate` asks when a job runs or edits are unsaved, cancels the job and quits once its tool has stopped. Opening another project asks about the edits too. Closing the window no longer quits: the project, its job and the editor stay, and the Dock icon opens the window again.
+**Alternatives:** asking when the window closes, and quitting with it as before. macOS asks the app only after the window is gone, and "Cancel" was followed at once by another request to quit. SwiftUI owns the window's delegate, so asking earlier takes a stand-in for it.
+**Checked** in a copy of the app driven by a script, with a synthetic PLY of 5,000 splats and a Brush training: quit, close and open again, switch project, each with both answers. After "Stop and Quit" no `brush-cli` is left and the run is `cancelled`. Not clicked by hand.
+**Sources:** [`applicationShouldTerminate`](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminate(_:)), [Graceful Application Termination](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/AppArchitecture/Tasks/GracefulAppTermination.html). [A thread](https://forums.swift.org/t/task-not-firing-in-a-notification-closure/81170) suspects that main-actor tasks do not run after `.terminateLater`: they do here.
+
+## 2026-12-28: What the audit changed in the pipeline and in training
+**Status:** decided, after an audit Pietro asked to act on
+**Decision:**
+- **Manual choices end with the set of videos.** Videos share the target count, so after importing another one `a_00003.jpg` went from 0.5 s to 1.0 s and stayed discarded. `BlurStep.overrides(_:madeOn:survivingWith:)` drops the choices on video frames when the videos change, and keeps those on photos, whose names do not depend on the rest. Not caught: a video removed and another imported under the same name.
+- **A video gives the candidates asked for** (`FramesStep` version 4). It gave one more, which competed with the first ones of the next video. Every project extracts its frames again at the next Run: those whose video is gone or a file of zeros (the IMG_2065 ones) must not be run, as the failed step drops the records of the steps after it.
+- **A damaged video fails.** AVAssetReader ends at a damaged stretch with status `completed` and no error: 11 frames of 20 passed for the whole video. The step compares the last frame with the end of the track or with the last sample, whichever comes first. Videos trimmed without encoding, with longer audio, with a still end or with B-frames pass, and so does IMG_2007.
+- **Imports are copied and hashed outside `source/`.** A crash left there a file without its record: extracted all the same, and refused when imported again.
+- **While a trainer runs, the last two exports stay**, and a run that fails loses an export that was half written: Brush writes in place, and pruning could leave only that one.
+- **A quality always trains at SH degree 3**, as its recipe was measured. The degree of an earlier run by steps stayed in the settings, hidden.
+- Importing goes on after a refused file, and lists the refused ones. Cancel stops the blur step at once.
+
+**Removed:** `spike/webview-host`, `run_sfm.sh`, `select_sharp.py`, `compare_matches.py` and `make_test_ply.py`, replaced by `StudioEditor`, `SfMStep`, `BlurStep` and `RealGPUMatcherCheck`, or not used by anything.
+
+## 2026-12-28: A new clone can build the app
+**Status:** decided, after an audit Pietro asked to act on
+**Context:** `spike/tools/`, which git ignores, held the only copy of what Brush and SuperSplat are built from.
+**Decision:** `spike/brush/fetch.sh` downloads Brush d43bd1e and vendors its dependencies; `tools/supersplat/install.sh` downloads and builds SuperSplat v3.10.2. Both name the full commit.
+**Checked** in an empty folder: Brush's source and its 1,044 dependencies, and SuperSplat's `dist`, are identical to those on this Mac. Brush builds from them. Its hash differs from the app's, as the program contains the paths of its sources.
+**Alternatives:** the sources in git, as for COLMAP: 1 GB for Brush.
+
 ## 2026-12-23: Runs can be archived: a compressed PLY in an Apple Archive
 **Status:** decided by Pietro
 **Context:** a trained PLY takes 248 bytes a splat, 430-730 MB a scene.
