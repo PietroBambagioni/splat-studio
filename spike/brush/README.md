@@ -8,10 +8,12 @@ tried and discarded, and the sources are in `DECISIONS.md`, 2026-12-23.
 |---|---|
 | `brush.patch` | the changes to Brush |
 | `cubecl-metal.patch` | the changes to its Metal runtime: uploads and small reads no longer wait for the GPU |
-| `build.sh` | applies both to the offline copy in `spike/tools/brush-main-d43bd1e` and builds `spike/tools/brush-d43bd1e-fast/brush-cli` |
+| `fetch.sh` | downloads Brush and its dependencies into `spike/tools/brush-main-d43bd1e`, the offline copy: once, in a new clone |
+| `build.sh` | applies both patches to the offline copy and builds `spike/tools/brush-d43bd1e-fast/brush-cli` |
 | `train.py` | trains a dataset with one of the recipes and scores it on held-out photos |
 
 ```bash
+spike/brush/fetch.sh          # new clone only; needs Rust and the network
 spike/brush/build.sh          # from the repository; needs Rust, no network
 cd spike
 uv run brush/train.py data/iphone_2006/dataset runs/2006_standard

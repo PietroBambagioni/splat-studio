@@ -47,7 +47,8 @@ user on an Apple Silicon Mac (M4 Pro, 48 GB).
 
 ```bash
 tools/colmap/install.sh                                       # new clone: the app's COLMAP, from git
-spike/brush/build.sh                                          # new clone: the app's Brush (Rust, 3-5 minutes)
+tools/supersplat/install.sh                                   # new clone: the app's SuperSplat (Node, 1 minute, network)
+spike/brush/fetch.sh && spike/brush/build.sh                  # new clone: the app's Brush (Rust, 3-5 minutes, network)
 cd StudioCore && swift test                                   # StudioCore tests
 cd Trainer && swift test                                      # our trainer; the GPU for 4 s
 xcodebuild -project App/SplatStudio.xcodeproj -scheme SplatStudio \
@@ -104,7 +105,8 @@ The name says what the branch contains, e.g. `feat/m2-colmap-runner`. Never push
 | `StudioCore/` | SwiftPM package: project store, pipeline steps, imaging | yes |
 | `Trainer/` | SwiftPM package of our own trainer; building the app builds it too | yes |
 | `App/` | Xcode project and SwiftUI sources (`App/.build/` is the build output) | yes, except `.build/` |
-| `spike/scripts/`, `spike/webview-host/` | Prototypes and measurement scripts | yes |
+| `spike/scripts/` | Prototypes and measurement scripts | yes |
 | `tools/colmap/` | The COLMAP the app ships: archive, list of its libraries, patches, scripts; it is extracted or built in `spike/tools/colmap-4.2.1-splat/` | yes |
+| `tools/supersplat/` | The script that downloads and builds the app's SuperSplat in `spike/tools/supersplat-v3.10.2/` | yes |
 | `spike/data/`, `spike/runs/`, `spike/tools/`, `spike/target/` | Datasets, training runs, downloaded or built tools | **no** |
 | `video/` | Captures and the test projects made from them | **no** |
